@@ -1,0 +1,6 @@
+{
+  "name": "PE Dash",
+  "description": "Browse and view daily Press Enterprise newspaper editions, front page previews, and complete edition pages with intuitive date navigation.",
+  "requestFramePermissions": [],
+  "majorCapabilities": ["MAJOR_CAPABILITY_SERVER_SIDE_GEMINI_API"]
+}
