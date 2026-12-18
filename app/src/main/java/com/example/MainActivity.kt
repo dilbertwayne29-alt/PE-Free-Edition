@@ -1,33 +1,25 @@
 package com.example
 
-import android.app.Activity
+import android.graphics.Color as AndroidColor
 import android.os.Bundle
+import android.widget.Toast
 import androidx.activity.ComponentActivity
+import androidx.activity.SystemBarStyle
 import androidx.activity.compose.BackHandler
-import androidx.activity.compose.rememberLauncherForActivityResult
 import androidx.activity.compose.setContent
 import androidx.activity.enableEdgeToEdge
-import androidx.activity.result.contract.ActivityResultContracts
 import androidx.activity.viewModels
-import androidx.compose.animation.AnimatedVisibility
-import androidx.compose.animation.expandVertically
-import androidx.compose.animation.fadeIn
-import androidx.compose.animation.fadeOut
-import androidx.compose.animation.shrinkVertically
 import androidx.compose.foundation.background
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.Spacer
-import androidx.compose.foundation.layout.WindowInsets
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.height
-import androidx.compose.foundation.layout.navigationBars
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
-import androidx.compose.foundation.layout.windowInsetsPadding
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.filled.ErrorOutline
@@ -36,8 +28,6 @@ import androidx.compose.material3.CircularProgressIndicator
 import androidx.compose.material3.Icon
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.OutlinedButton
-import androidx.compose.material3.SnackbarHost
-import androidx.compose.material3.SnackbarHostState
 import androidx.compose.material3.Surface
 import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
@@ -49,20 +39,19 @@ import androidx.compose.runtime.remember
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
-import androidx.compose.ui.platform.LocalView
+import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.platform.testTag
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.style.TextAlign
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
-import androidx.core.view.WindowCompat
-import androidx.core.view.WindowInsetsCompat
-import androidx.core.view.WindowInsetsControllerCompat
+import androidx.lifecycle.Lifecycle
+import androidx.lifecycle.LifecycleEventObserver
+import androidx.lifecycle.compose.LocalLifecycleOwner
 import androidx.lifecycle.compose.collectAsStateWithLifecycle
 import com.example.ui.components.DatePickerModal
 import com.example.ui.components.NewspaperReaderView
-import com.example.ui.components.PEDashTopAppBar
-import com.example.ui.components.PageThumbnailStrip
+import com.example.ui.components.PressEnterpriseHeader
 import com.example.ui.theme.MyApplicationTheme
 import com.example.ui.viewmodel.EditionUiState
 import com.example.ui.viewmodel.NewspaperViewModel
@@ -73,78 +62,80 @@ class MainActivity : ComponentActivity() {
 
     override fun onCreate(savedInstanceState: Bundle?) {
         super.onCreate(savedInstanceState)
-        enableEdgeToEdge()
+        enableEdgeToEdge(
+            statusBarStyle = SystemBarStyle.light(
+                AndroidColor.TRANSPARENT,
+                AndroidColor.TRANSPARENT
+            ),
+            navigationBarStyle = SystemBarStyle.light(
+                AndroidColor.TRANSPARENT,
+                AndroidColor.TRANSPARENT
+            )
+        )
 
         setContent {
             MyApplicationTheme {
-                PEDashApp(viewModel = viewModel)
+                PEDeskApp(viewModel = viewModel)
             }
         }
     }
 }
 
 @Composable
-fun PEDashApp(viewModel: NewspaperViewModel) {
+fun PEDeskApp(viewModel: NewspaperViewModel) {
     val currentDate by viewModel.currentDate.collectAsStateWithLifecycle()
+    val earliestAvailableDate by viewModel.earliestAvailableDate.collectAsStateWithLifecycle()
+    val latestAvailableDate by viewModel.latestAvailableDate.collectAsStateWithLifecycle()
     val uiState by viewModel.uiState.collectAsStateWithLifecycle()
+    val isViewingPaper by viewModel.isViewingPaper.collectAsStateWithLifecycle()
     val currentPage by viewModel.currentPage.collectAsStateWithLifecycle()
-    val downloadProgress by viewModel.pdfDownloadProgress.collectAsStateWithLifecycle()
-    val isThumbnailStripVisible by viewModel.isThumbnailStripVisible.collectAsStateWithLifecycle()
-    val isImmersiveMode by viewModel.isImmersiveMode.collectAsStateWithLifecycle()
+    val downloadProgressByDate by viewModel.downloadProgressByDate.collectAsStateWithLifecycle()
+    val cachedEditionDateKeys by viewModel.cachedEditionDateKeys.collectAsStateWithLifecycle()
+    val unavailableDateKeys by viewModel.unavailableDateKeys.collectAsStateWithLifecycle()
 
     var showDatePicker by remember { mutableStateOf(false) }
-    val snackbarHostState = remember { SnackbarHostState() }
-    val view = LocalView.current
+    val context = LocalContext.current
+    val lifecycleOwner = LocalLifecycleOwner.current
 
-    // SAF Save-to-Storage document launcher (zero permissions required)
-    val saveDocumentLauncher = rememberLauncherForActivityResult(
-        contract = ActivityResultContracts.CreateDocument("application/pdf")
-    ) { uri ->
-        if (uri != null) {
-            viewModel.saveCachedPdfToUri(uri)
+    val canGoPrevDay = currentDate.isAfter(earliestAvailableDate)
+    val canGoNextDay = currentDate.isBefore(latestAvailableDate)
+
+    // Pause release polling in background and refresh seamlessly on resume
+    DisposableEffect(lifecycleOwner) {
+        val observer = LifecycleEventObserver { _, event ->
+            when (event) {
+                Lifecycle.Event.ON_RESUME -> viewModel.setAppInForeground(true)
+                Lifecycle.Event.ON_PAUSE -> viewModel.setAppInForeground(false)
+                else -> Unit
+            }
+        }
+        lifecycleOwner.lifecycle.addObserver(observer)
+        onDispose {
+            lifecycleOwner.lifecycle.removeObserver(observer)
         }
     }
 
     LaunchedEffect(Unit) {
-        viewModel.launchSaveDocument.collect { suggestedFilename ->
-            saveDocumentLauncher.launch(suggestedFilename)
+        viewModel.toastMessage.collect { msg ->
+            Toast.makeText(context, msg, Toast.LENGTH_SHORT).show()
         }
     }
 
-    LaunchedEffect(Unit) {
-        viewModel.snackbarMessage.collect { msg ->
-            snackbarHostState.showSnackbar(msg)
-        }
-    }
-
-    // Handle true edge-to-edge immersive system bars when reading full-screen
-    if (!view.isInEditMode) {
-        DisposableEffect(isImmersiveMode) {
-            val window = (view.context as? Activity)?.window
-            val controller = window?.let { WindowCompat.getInsetsController(it, view) }
-            if (controller != null) {
-                controller.systemBarsBehavior =
-                    WindowInsetsControllerCompat.BEHAVIOR_SHOW_TRANSIENT_BARS_BY_SWIPE
-                if (isImmersiveMode) {
-                    controller.hide(WindowInsetsCompat.Type.systemBars())
-                } else {
-                    controller.show(WindowInsetsCompat.Type.systemBars())
-                }
-            }
-            onDispose {
-                controller?.show(WindowInsetsCompat.Type.systemBars())
-            }
-        }
-    }
-
-    // Exit immersive mode on system back press
-    BackHandler(enabled = isImmersiveMode) {
-        viewModel.setImmersiveMode(false)
+    // Pressing system Back while viewing pages returns cleanly to front-page browse mode
+    BackHandler(enabled = isViewingPaper) {
+        viewModel.exitPaperView()
     }
 
     if (showDatePicker) {
         DatePickerModal(
             initialDate = currentDate,
+            earliestAvailableDate = earliestAvailableDate,
+            latestAvailableDate = latestAvailableDate,
+            cachedDateKeys = cachedEditionDateKeys,
+            unavailableDateKeys = unavailableDateKeys,
+            onDisplayedMonthChanged = { year, month ->
+                viewModel.checkMonthAvailability(year, month)
+            },
             onDateSelected = { newDate ->
                 viewModel.setDate(newDate)
             },
@@ -156,28 +147,24 @@ fun PEDashApp(viewModel: NewspaperViewModel) {
         modifier = Modifier
             .fillMaxSize()
             .background(MaterialTheme.colorScheme.background)
-            .testTag("pe_dash_main_scaffold")
+            .testTag("pe_desk_main_scaffold")
     ) {
         Column(modifier = Modifier.fillMaxSize()) {
-            // Single compact header bar (collapses completely in immersive mode)
-            AnimatedVisibility(
-                visible = !isImmersiveMode,
-                enter = fadeIn() + expandVertically(),
-                exit = fadeOut() + shrinkVertically()
-            ) {
-                PEDashTopAppBar(
-                    currentDate = currentDate,
-                    isEditionAvailable = uiState is EditionUiState.Success,
-                    isThumbnailStripVisible = isThumbnailStripVisible,
-                    onPrevDay = { viewModel.walkDay(-1) },
-                    onNextDay = { viewModel.walkDay(1) },
-                    onOpenDatePicker = { showDatePicker = true },
-                    onSaveToStorage = { viewModel.requestSaveToStorage() },
-                    onToggleThumbnailStrip = { viewModel.toggleThumbnailStrip() }
-                )
-            }
+            // Top header: Browse mode shows Prev/Next; Reading mode shows Back (exit) and dimmed untappable Next
+            PressEnterpriseHeader(
+                currentDate = currentDate,
+                isViewingPaper = isViewingPaper,
+                canGoPrev = canGoPrevDay,
+                canGoNext = canGoNextDay,
+                onPrevDay = { viewModel.walkDay(-1) },
+                onNextDay = { viewModel.walkDay(1) },
+                onExitReadingMode = { viewModel.exitPaperView() },
+                onOpenDatePicker = {
+                    viewModel.refreshLatestAvailability()
+                    showDatePicker = true
+                }
+            )
 
-            // Main Content Canvas (Maximized edge-to-edge real estate)
             Box(
                 modifier = Modifier
                     .fillMaxWidth()
@@ -198,20 +185,14 @@ fun PEDashApp(viewModel: NewspaperViewModel) {
                             ) {
                                 CircularProgressIndicator(
                                     color = MaterialTheme.colorScheme.primary,
-                                    modifier = Modifier.size(48.dp)
+                                    modifier = Modifier.size(44.dp)
                                 )
-                                Spacer(modifier = Modifier.height(16.dp))
+                                Spacer(modifier = Modifier.height(14.dp))
                                 Text(
                                     text = "Loading ${state.date.formatShortDisplay()}...",
-                                    fontSize = 15.sp,
+                                    fontSize = 14.sp,
                                     fontWeight = FontWeight.Medium,
                                     color = MaterialTheme.colorScheme.onSurface
-                                )
-                                Spacer(modifier = Modifier.height(4.dp))
-                                Text(
-                                    text = "Checking Press Enterprise front page",
-                                    fontSize = 12.sp,
-                                    color = MaterialTheme.colorScheme.onSurfaceVariant
                                 )
                             }
                         }
@@ -239,9 +220,9 @@ fun PEDashApp(viewModel: NewspaperViewModel) {
                                         imageVector = Icons.Default.ErrorOutline,
                                         contentDescription = null,
                                         tint = MaterialTheme.colorScheme.error,
-                                        modifier = Modifier.size(44.dp)
+                                        modifier = Modifier.size(42.dp)
                                     )
-                                    Spacer(modifier = Modifier.height(12.dp))
+                                    Spacer(modifier = Modifier.height(10.dp))
                                     Text(
                                         text = "Edition Not Available",
                                         fontWeight = FontWeight.Bold,
@@ -255,19 +236,21 @@ fun PEDashApp(viewModel: NewspaperViewModel) {
                                         color = MaterialTheme.colorScheme.onSurfaceVariant,
                                         textAlign = TextAlign.Center
                                     )
-                                    Spacer(modifier = Modifier.height(18.dp))
+                                    Spacer(modifier = Modifier.height(16.dp))
                                     Row(horizontalArrangement = Arrangement.spacedBy(10.dp)) {
-                                        Button(
-                                            onClick = { viewModel.walkDay(-1) },
-                                            modifier = Modifier.testTag("error_prev_day_btn")
-                                        ) {
-                                            Text("Previous Day")
+                                        if (canGoPrevDay) {
+                                            Button(
+                                                onClick = { viewModel.walkDay(-1) },
+                                                modifier = Modifier.testTag("error_prev_day_btn")
+                                            ) {
+                                                Text("Previous Day")
+                                            }
                                         }
                                         OutlinedButton(
-                                            onClick = { viewModel.goToToday() },
+                                            onClick = { viewModel.goToLatestAvailable() },
                                             modifier = Modifier.testTag("error_today_btn")
                                         ) {
-                                            Text("Today")
+                                            Text("Latest Edition")
                                         }
                                     }
                                 }
@@ -276,48 +259,28 @@ fun PEDashApp(viewModel: NewspaperViewModel) {
                     }
 
                     is EditionUiState.Success -> {
-                        Column(modifier = Modifier.fillMaxSize()) {
-                            NewspaperReaderView(
-                                currentDate = state.edition.date,
-                                currentPage = currentPage,
-                                totalPages = state.edition.pageCount,
-                                pdfFile = state.cachedPdfFile,
-                                pdfSizeBytes = state.edition.pdfSize,
-                                downloadProgress = downloadProgress,
-                                isImmersiveMode = isImmersiveMode,
-                                onPrevPage = { viewModel.prevPage() },
-                                onNextPage = { viewModel.nextPage() },
-                                onLoadEditionToCache = { viewModel.downloadEditionToCache() },
-                                onToggleImmersiveMode = { viewModel.toggleImmersiveMode() },
-                                modifier = Modifier
-                                    .fillMaxWidth()
-                                    .weight(1f)
-                            )
-
-                            // Optional collapsible page thumbnail rail
-                            AnimatedVisibility(
-                                visible = !isImmersiveMode && isThumbnailStripVisible && state.edition.pages.isNotEmpty(),
-                                enter = fadeIn() + expandVertically(),
-                                exit = fadeOut() + shrinkVertically()
-                            ) {
-                                PageThumbnailStrip(
-                                    pages = state.edition.pages,
-                                    currentPage = currentPage,
-                                    onSelectPage = { page -> viewModel.selectPage(page) }
-                                )
-                            }
-                        }
+                        val activeDownloadProgress = downloadProgressByDate[state.edition.date.dateKey]
+                        NewspaperReaderView(
+                            edition = state.edition,
+                            cachedPdfFile = state.cachedPdfFile,
+                            prevCachedPdfFile = state.prevCachedPdfFile,
+                            nextCachedPdfFile = state.nextCachedPdfFile,
+                            isViewingPaper = isViewingPaper,
+                            currentPage = currentPage,
+                            canGoPrevDay = canGoPrevDay,
+                            canGoNextDay = canGoNextDay,
+                            downloadProgress = activeDownloadProgress,
+                            onOpenPaper = { viewModel.onReadOrDownloadButtonClicked() },
+                            onPrevDay = { viewModel.walkDay(-1) },
+                            onNextDay = { viewModel.walkDay(1) },
+                            onPrevPage = { viewModel.prevPage() },
+                            onNextPage = { viewModel.nextPage() },
+                            onSelectPage = { page -> viewModel.selectPage(page) },
+                            modifier = Modifier.fillMaxSize()
+                        )
                     }
                 }
             }
         }
-
-        SnackbarHost(
-            hostState = snackbarHostState,
-            modifier = Modifier
-                .align(Alignment.BottomCenter)
-                .windowInsetsPadding(WindowInsets.navigationBars)
-                .padding(bottom = 12.dp)
-        )
     }
 }

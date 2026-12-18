@@ -22,6 +22,6 @@ dependencyResolutionManagement {
   }
 }
 
-rootProject.name = "PE Dash"
+rootProject.name = "PE Desk"
 
 include(":app")

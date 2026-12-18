@@ -1,40 +1,37 @@
 package com.example.ui.components
 
 import android.graphics.Bitmap
-import android.graphics.pdf.PdfRenderer
-import android.os.ParcelFileDescriptor
-import androidx.compose.animation.AnimatedVisibility
+import androidx.compose.animation.core.Spring
+import androidx.compose.animation.core.animate
+import androidx.compose.animation.core.spring
 import androidx.compose.animation.fadeIn
 import androidx.compose.animation.fadeOut
 import androidx.compose.foundation.Image
 import androidx.compose.foundation.background
 import androidx.compose.foundation.gestures.awaitEachGesture
 import androidx.compose.foundation.gestures.awaitFirstDown
+import androidx.compose.foundation.gestures.calculateCentroid
 import androidx.compose.foundation.gestures.calculateCentroidSize
 import androidx.compose.foundation.gestures.calculatePan
 import androidx.compose.foundation.gestures.calculateZoom
 import androidx.compose.foundation.gestures.detectTapGestures
+import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.BoxWithConstraints
-import androidx.compose.foundation.layout.Row
+import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.Spacer
-import androidx.compose.foundation.layout.WindowInsets
 import androidx.compose.foundation.layout.fillMaxHeight
 import androidx.compose.foundation.layout.fillMaxSize
-import androidx.compose.foundation.layout.navigationBars
+import androidx.compose.foundation.layout.fillMaxWidth
+import androidx.compose.foundation.layout.height
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.width
-import androidx.compose.foundation.layout.windowInsetsPadding
+import androidx.compose.foundation.layout.wrapContentSize
 import androidx.compose.foundation.shape.CircleShape
-import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material.icons.Icons
-import androidx.compose.material.icons.filled.Download
-import androidx.compose.material.icons.filled.HighQuality
 import androidx.compose.material.icons.filled.ZoomOutMap
-import androidx.compose.material3.ButtonDefaults
 import androidx.compose.material3.CircularProgressIndicator
-import androidx.compose.material3.FilledTonalButton
 import androidx.compose.material3.Icon
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.Surface
@@ -45,17 +42,24 @@ import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableFloatStateOf
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
+import androidx.compose.runtime.rememberCoroutineScope
+import androidx.compose.runtime.rememberUpdatedState
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
+import androidx.compose.ui.draw.clipToBounds
 import androidx.compose.ui.geometry.Offset
+import androidx.compose.ui.geometry.isSpecified
 import androidx.compose.ui.graphics.Color
+import androidx.compose.ui.graphics.TransformOrigin
 import androidx.compose.ui.graphics.asImageBitmap
 import androidx.compose.ui.graphics.graphicsLayer
 import androidx.compose.ui.input.pointer.pointerInput
 import androidx.compose.ui.input.pointer.positionChanged
+import androidx.compose.ui.input.pointer.util.VelocityTracker
 import androidx.compose.ui.layout.ContentScale
 import androidx.compose.ui.platform.LocalContext
+import androidx.compose.ui.platform.LocalDensity
 import androidx.compose.ui.platform.testTag
 import androidx.compose.ui.semantics.contentDescription
 import androidx.compose.ui.semantics.onClick
@@ -63,442 +67,946 @@ import androidx.compose.ui.semantics.semantics
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
-import coil.compose.SubcomposeAsyncImage
+import coil.compose.AsyncImagePainter
+import coil.compose.rememberAsyncImagePainter
+import coil.request.CachePolicy
 import coil.request.ImageRequest
-import com.example.data.model.EditionDate
-import kotlinx.coroutines.Dispatchers
-import kotlinx.coroutines.withContext
+import coil.size.Size
+import com.example.data.model.EditionInfo
+import com.example.ui.theme.NewsprintWhite
+import kotlinx.coroutines.Job
+import kotlinx.coroutines.launch
 import java.io.File
 import kotlin.math.abs
 
+private enum class ReaderSingleFingerGesture {
+    Undecided,
+    HorizontalSwipe,
+    VerticalScroll
+}
+
+private val CarouselDeskGapColor = Color(0xFFE5E2DB)
+
 @Composable
 fun NewspaperReaderView(
-    currentDate: EditionDate,
+    edition: EditionInfo,
+    cachedPdfFile: File?,
+    prevCachedPdfFile: File?,
+    nextCachedPdfFile: File?,
+    isViewingPaper: Boolean,
     currentPage: Int,
-    totalPages: Int,
-    pdfFile: File?,
-    pdfSizeBytes: Long,
+    canGoPrevDay: Boolean,
+    canGoNextDay: Boolean,
     downloadProgress: Float?,
-    isImmersiveMode: Boolean,
+    onOpenPaper: () -> Unit,
+    onPrevDay: () -> Unit,
+    onNextDay: () -> Unit,
     onPrevPage: () -> Unit,
     onNextPage: () -> Unit,
-    onLoadEditionToCache: () -> Unit,
-    onToggleImmersiveMode: () -> Unit,
+    onSelectPage: (Int) -> Unit,
     modifier: Modifier = Modifier
 ) {
-    var pageBitmap by remember { mutableStateOf<Bitmap?>(null) }
-    var isRenderingPdf by remember { mutableStateOf(false) }
+    val displayedPage = if (isViewingPaper) currentPage else 1
+    val totalPages = edition.pageCount.coerceAtLeast(1)
+    val scope = rememberCoroutineScope()
+    val context = LocalContext.current
 
-    var scale by remember(currentPage, currentDate) { mutableFloatStateOf(1f) }
-    var offset by remember(currentPage, currentDate) { mutableStateOf(Offset.Zero) }
-    var swipePreviewOffset by remember(currentPage, currentDate) { mutableFloatStateOf(0f) }
+    val hasPrevSlot = if (isViewingPaper) currentPage > 1 else canGoPrevDay
+    val hasNextSlot = if (isViewingPaper) currentPage < totalPages else canGoNextDay
 
-    // Render crisp high-definition vector bitmap from cached PDF when available
-    LaunchedEffect(pdfFile, currentPage, currentDate) {
-        if (pdfFile == null || !pdfFile.exists()) {
+    val prevDate = remember(edition.date, canGoPrevDay) {
+        if (canGoPrevDay) edition.date.plusDays(-1) else null
+    }
+    val nextDate = remember(edition.date, canGoNextDay) {
+        if (canGoNextDay) edition.date.plusDays(1) else null
+    }
+
+    val prevPdfFile = if (isViewingPaper) {
+        if (currentPage > 1) cachedPdfFile else null
+    } else {
+        if (canGoPrevDay) prevCachedPdfFile else null
+    }
+    val prevPdfPage = if (isViewingPaper) (currentPage - 1).coerceAtLeast(1) else 1
+
+    val nextPdfFile = if (isViewingPaper) {
+        if (currentPage < totalPages) cachedPdfFile else null
+    } else {
+        if (canGoNextDay) nextCachedPdfFile else null
+    }
+    val nextPdfPage = if (isViewingPaper) (currentPage + 1).coerceAtMost(totalPages) else 1
+
+    // Synchronously seed bitmaps from PdfPageRenderCache so committed slides land with zero flicker
+    var pageBitmap by remember(edition.date, cachedPdfFile, displayedPage) {
+        mutableStateOf(
+            PdfPageRenderCache.getBestCachedBitmap(cachedPdfFile, displayedPage, preferHd = true)
+        )
+    }
+    var isRenderingPdf by remember(edition.date, cachedPdfFile, displayedPage) {
+        mutableStateOf(cachedPdfFile != null && pageBitmap == null)
+    }
+    var prevPageBitmap by remember(prevPdfFile, prevPdfPage, isViewingPaper, edition.date) {
+        mutableStateOf(
+            PdfPageRenderCache.getBestCachedBitmap(prevPdfFile, prevPdfPage, preferHd = false)
+        )
+    }
+    var nextPageBitmap by remember(nextPdfFile, nextPdfPage, isViewingPaper, edition.date) {
+        mutableStateOf(
+            PdfPageRenderCache.getBestCachedBitmap(nextPdfFile, nextPdfPage, preferHd = false)
+        )
+    }
+
+    // Render current page first, then immediately pre-render adjacent pages so pulling either side is instant,
+    // then upgrade the active page to full HD in the background for crisp deep zooming.
+    LaunchedEffect(
+        cachedPdfFile,
+        displayedPage,
+        prevPdfFile,
+        prevPdfPage,
+        nextPdfFile,
+        nextPdfPage,
+        edition.date
+    ) {
+        if (cachedPdfFile != null && cachedPdfFile.exists()) {
+            if (pageBitmap == null) {
+                isRenderingPdf = true
+                pageBitmap = PdfPageRenderCache.getOrRenderStandard(cachedPdfFile, displayedPage)
+                isRenderingPdf = false
+            } else {
+                isRenderingPdf = false
+            }
+        } else {
             pageBitmap = null
-            return@LaunchedEffect
+            isRenderingPdf = false
         }
 
-        isRenderingPdf = true
-        withContext(Dispatchers.IO) {
-            var pfd: ParcelFileDescriptor? = null
-            var renderer: PdfRenderer? = null
-            try {
-                pfd = ParcelFileDescriptor.open(pdfFile, ParcelFileDescriptor.MODE_READ_ONLY)
-                renderer = PdfRenderer(pfd)
-                val pageIndex = (currentPage - 1).coerceIn(0, renderer.pageCount - 1)
+        // Pre-render adjacent sheets (next first, then previous) so they are waiting off-screen
+        if (nextPdfFile != null && nextPdfFile.exists() && nextPageBitmap == null) {
+            nextPageBitmap = PdfPageRenderCache.getOrRenderStandard(nextPdfFile, nextPdfPage)
+        }
+        if (prevPdfFile != null && prevPdfFile.exists() && prevPageBitmap == null) {
+            prevPageBitmap = PdfPageRenderCache.getOrRenderStandard(prevPdfFile, prevPdfPage)
+        }
 
-                renderer.openPage(pageIndex).use { page ->
-                    val maxDim = maxOf(page.width, page.height).toFloat().coerceAtLeast(1f)
-                    val densityMultiplier = (3600f / maxDim).coerceIn(2.0f, 4.0f)
-                    val bmpW = (page.width * densityMultiplier).toInt()
-                    val bmpH = (page.height * densityMultiplier).toInt()
-                    val bmp = Bitmap.createBitmap(bmpW, bmpH, Bitmap.Config.ARGB_8888)
-                    bmp.eraseColor(android.graphics.Color.WHITE)
-                    page.render(bmp, null, null, PdfRenderer.Page.RENDER_MODE_FOR_DISPLAY)
-
-                    withContext(Dispatchers.Main) {
-                        pageBitmap = bmp
-                        isRenderingPdf = false
-                    }
-                }
-            } catch (e: Exception) {
-                withContext(Dispatchers.Main) {
-                    isRenderingPdf = false
-                }
-            } finally {
-                try {
-                    renderer?.close()
-                    pfd?.close()
-                } catch (_: Exception) {}
+        // Upgrade active page to high-definition for sharp deep pinch-zooming
+        if (cachedPdfFile != null && cachedPdfFile.exists() &&
+            PdfPageRenderCache.getHdCachedBitmap(cachedPdfFile, displayedPage) == null
+        ) {
+            val hd = PdfPageRenderCache.getOrRenderHd(cachedPdfFile, displayedPage)
+            if (hd != null) {
+                pageBitmap = hd
             }
         }
     }
 
-    BoxWithConstraints(
+    // Current & adjacent low-res front page painters (matched to Size.ORIGINAL prefetch cache keys)
+    val previewPainter = rememberAsyncImagePainter(
+        model = ImageRequest.Builder(context)
+            .data(edition.frontPageUrl)
+            .size(Size.ORIGINAL)
+            .memoryCachePolicy(CachePolicy.ENABLED)
+            .diskCachePolicy(CachePolicy.ENABLED)
+            .crossfade(false)
+            .build()
+    )
+    val previewState = previewPainter.state
+
+    val prevPreviewPainter = if (!isViewingPaper && prevDate != null) {
+        rememberAsyncImagePainter(
+            model = ImageRequest.Builder(context)
+                .data(prevDate.toPageImageUrl(1))
+                .size(Size.ORIGINAL)
+                .memoryCachePolicy(CachePolicy.ENABLED)
+                .diskCachePolicy(CachePolicy.ENABLED)
+                .crossfade(false)
+                .build()
+        )
+    } else {
+        null
+    }
+
+    val nextPreviewPainter = if (!isViewingPaper && nextDate != null) {
+        rememberAsyncImagePainter(
+            model = ImageRequest.Builder(context)
+                .data(nextDate.toPageImageUrl(1))
+                .size(Size.ORIGINAL)
+                .memoryCachePolicy(CachePolicy.ENABLED)
+                .diskCachePolicy(CachePolicy.ENABLED)
+                .crossfade(false)
+                .build()
+        )
+    } else {
+        null
+    }
+
+    // Default scale = 1f opens full-width edge-to-edge top-aligned.
+    // Pinching out (< 1f) reveals side margins; pinching in (> 1f) zooms closer.
+    var scale by remember(edition.date, displayedPage) { mutableFloatStateOf(1f) }
+    var offset by remember(edition.date, displayedPage) { mutableStateOf(Offset.Zero) }
+    var carouselOffsetPx by remember(edition.date, displayedPage) { mutableFloatStateOf(0f) }
+    var carouselAnimJob by remember(edition.date, displayedPage) { mutableStateOf<Job?>(null) }
+    var isCommittingCarousel by remember(edition.date, displayedPage) { mutableStateOf(false) }
+
+    val latestIsViewingPaper by rememberUpdatedState(isViewingPaper)
+    val latestHasPrevSlot by rememberUpdatedState(hasPrevSlot)
+    val latestHasNextSlot by rememberUpdatedState(hasNextSlot)
+    val latestPrevDay by rememberUpdatedState(onPrevDay)
+    val latestNextDay by rememberUpdatedState(onNextDay)
+    val latestPrevPage by rememberUpdatedState(onPrevPage)
+    val latestNextPage by rememberUpdatedState(onNextPage)
+    val latestCurrentPage by rememberUpdatedState(currentPage)
+    val latestTotalPages by rememberUpdatedState(totalPages)
+
+    Column(
         modifier = modifier
             .fillMaxSize()
-            .background(Color(0xFF0A0C10))
-            .pointerInput(currentPage, currentDate, totalPages) {
-                val touchSlop = viewConfiguration.touchSlop
-                val swipeThreshold = 72.dp.toPx()
-
-                awaitEachGesture {
-                    awaitFirstDown(requireUnconsumed = false)
-                    var zoom = 1f
-                    var pan = Offset.Zero
-                    var pastTouchSlop = false
-                    var totalSwipeX = 0f
-                    var totalSwipeY = 0f
-                    var isSwiping = false
-
-                    do {
-                        val event = awaitPointerEvent()
-                        val canceled = event.changes.any { it.isConsumed }
-                        if (!canceled) {
-                            val pointerCount = event.changes.count { it.pressed }
-                            val zoomChange = event.calculateZoom()
-                            val panChange = event.calculatePan()
-
-                            if (pointerCount >= 2 || scale > 1.05f) {
-                                if (!pastTouchSlop) {
-                                    zoom *= zoomChange
-                                    pan += panChange
-                                    val centroidSize = event.calculateCentroidSize(useCurrent = false)
-                                    val zoomMotion = abs(1f - zoom) * centroidSize
-                                    val panMotion = pan.getDistance()
-                                    if (zoomMotion > touchSlop || panMotion > touchSlop) {
-                                        pastTouchSlop = true
-                                    }
-                                }
-
-                                if (pastTouchSlop) {
-                                    if (zoomChange != 1f || panChange != Offset.Zero) {
-                                        val newScale = (scale * zoomChange).coerceIn(1f, 8f)
-                                        scale = newScale
-                                        if (newScale > 1.02f) {
-                                            val maxOffsetX = (size.width * (newScale - 1f)) / 2f
-                                            val maxOffsetY = (size.height * (newScale - 1f)) / 2f
-                                            offset = Offset(
-                                                x = (offset.x + panChange.x).coerceIn(-maxOffsetX, maxOffsetX),
-                                                y = (offset.y + panChange.y).coerceIn(-maxOffsetY, maxOffsetY)
-                                            )
-                                        } else {
-                                            scale = 1f
-                                            offset = Offset.Zero
-                                        }
-                                    }
-                                    event.changes.forEach {
-                                        if (it.positionChanged()) {
-                                            it.consume()
-                                        }
-                                    }
-                                }
-                            } else if (pointerCount == 1 && scale <= 1.05f) {
-                                totalSwipeX += panChange.x
-                                totalSwipeY += panChange.y
-                                if (!isSwiping &&
-                                    abs(totalSwipeX) > touchSlop &&
-                                    abs(totalSwipeX) > abs(totalSwipeY) * 1.2f
-                                ) {
-                                    isSwiping = true
-                                }
-                                if (isSwiping) {
-                                    swipePreviewOffset = totalSwipeX.coerceIn(-size.width * 0.25f, size.width * 0.25f)
-                                    event.changes.forEach {
-                                        if (it.positionChanged()) {
-                                            it.consume()
-                                        }
-                                    }
-                                }
-                            }
-                        }
-                    } while (!canceled && event.changes.any { it.pressed })
-
-                    if (isSwiping) {
-                        if (totalSwipeX < -swipeThreshold && currentPage < totalPages) {
-                            onNextPage()
-                        } else if (totalSwipeX > swipeThreshold && currentPage > 1) {
-                            onPrevPage()
-                        }
-                        swipePreviewOffset = 0f
-                    }
-                }
-            }
-            .pointerInput(currentPage, currentDate, totalPages) {
-                detectTapGestures(
-                    onDoubleTap = { tapOffset ->
-                        if (scale > 1.15f) {
-                            scale = 1f
-                            offset = Offset.Zero
-                        } else {
-                            val targetScale = 3.2f
-                            scale = targetScale
-                            val maxOffsetX = (size.width * (targetScale - 1f)) / 2f
-                            val maxOffsetY = (size.height * (targetScale - 1f)) / 2f
-                            offset = Offset(
-                                x = ((size.width / 2f - tapOffset.x) * (targetScale - 1f)).coerceIn(-maxOffsetX, maxOffsetX),
-                                y = ((size.height / 2f - tapOffset.y) * (targetScale - 1f)).coerceIn(-maxOffsetY, maxOffsetY)
-                            )
-                        }
-                    },
-                    onTap = { tapOffset ->
-                        if (scale <= 1.05f) {
-                            val leftEdgeLimit = size.width * 0.20f
-                            val rightEdgeStart = size.width * 0.80f
-                            when {
-                                tapOffset.x < leftEdgeLimit -> {
-                                    if (currentPage > 1) onPrevPage()
-                                }
-                                tapOffset.x > rightEdgeStart -> {
-                                    if (currentPage < totalPages) onNextPage()
-                                }
-                                else -> onToggleImmersiveMode()
-                            }
-                        } else {
-                            onToggleImmersiveMode()
-                        }
-                    }
-                )
-            }
-            .testTag("newspaper_reader_canvas"),
-        contentAlignment = Alignment.Center
+            .background(NewsprintWhite)
+            .testTag("newspaper_reader_root")
     ) {
-        val hasHdBitmap = pageBitmap != null
-
-        // Full edge-to-edge paper surface
-        Box(
+        // Unified Clipped Full-Width Zoomable, Draggable & Live-Carousel Canvas
+        BoxWithConstraints(
             modifier = Modifier
-                .fillMaxSize()
-                .graphicsLayer {
-                    scaleX = scale
-                    scaleY = scale
-                    translationX = offset.x + swipePreviewOffset
-                    translationY = offset.y
-                },
-            contentAlignment = Alignment.Center
+                .fillMaxWidth()
+                .weight(1f)
+                .clipToBounds()
+                .background(
+                    if (abs(carouselOffsetPx) > 0.5f) CarouselDeskGapColor else NewsprintWhite
+                )
+                .testTag("newspaper_reader_canvas"),
+            contentAlignment = Alignment.TopCenter
         ) {
-            if (hasHdBitmap) {
-                Image(
-                    bitmap = pageBitmap!!.asImageBitmap(),
-                    contentDescription = "Page $currentPage (High-Def PDF)",
-                    contentScale = ContentScale.Fit,
-                    modifier = Modifier
-                        .fillMaxSize()
-                        .testTag("hd_page_image")
-                )
-            } else {
-                // Fast lightweight front page / page preview (no PDF downloaded yet)
-                SubcomposeAsyncImage(
-                    model = ImageRequest.Builder(LocalContext.current)
-                        .data(currentDate.toPageImageUrl(currentPage))
-                        .crossfade(true)
-                        .build(),
-                    contentDescription = "Page $currentPage Preview",
-                    contentScale = ContentScale.Fit,
-                    modifier = Modifier
-                        .fillMaxSize()
-                        .testTag("preview_page_image"),
-                    loading = {
-                        Box(
-                            modifier = Modifier.fillMaxSize(),
-                            contentAlignment = Alignment.Center
-                        ) {
-                            CircularProgressIndicator(
-                                color = MaterialTheme.colorScheme.primary,
-                                modifier = Modifier.size(44.dp)
-                            )
-                        }
-                    },
-                    error = {
-                        Box(
-                            modifier = Modifier.fillMaxSize(),
-                            contentAlignment = Alignment.Center
-                        ) {
-                            Text(
-                                text = "Preview unavailable for page $currentPage",
-                                color = Color(0xFF94A3B8),
-                                fontSize = 13.sp
-                            )
-                        }
-                    }
-                )
+            val density = LocalDensity.current
+            val containerW = constraints.maxWidth.toFloat().coerceAtLeast(1f)
+            val containerH = constraints.maxHeight.toFloat().coerceAtLeast(1f)
+            val pageGapPx = with(density) { 14.dp.toPx() }
+            val pageStridePx = containerW + pageGapPx
+
+            val contentAspect = when {
+                pageBitmap != null -> {
+                    pageBitmap!!.width.toFloat() / pageBitmap!!.height.toFloat().coerceAtLeast(1f)
+                }
+                previewPainter.intrinsicSize.isSpecified &&
+                    previewPainter.intrinsicSize.width > 0f &&
+                    previewPainter.intrinsicSize.height > 0f -> {
+                    previewPainter.intrinsicSize.width / previewPainter.intrinsicSize.height
+                }
+                else -> 300f / 550f
             }
-        }
 
-        if (isRenderingPdf) {
-            CircularProgressIndicator(
-                color = MaterialTheme.colorScheme.primary,
-                modifier = Modifier.size(36.dp)
-            )
-        }
+            val baseWidthPx = containerW
+            val baseHeightPx = baseWidthPx / contentAspect
+            val baseWidthDp = with(density) { baseWidthPx.toDp() }
+            val baseHeightDp = with(density) { baseHeightPx.toDp() }
 
-        // Invisible Left Edge Click/Accessibility Zone (Back Page)
-        if (currentPage > 1 && scale <= 1.05f) {
-            Box(
-                modifier = Modifier
-                    .align(Alignment.CenterStart)
-                    .width(56.dp)
-                    .fillMaxHeight()
-                    .semantics {
-                        contentDescription = "Previous Page"
-                        onClick {
-                            onPrevPage()
-                            true
-                        }
-                    }
-                    .testTag("page_nav_prev_btn")
-            )
-        }
+            val fitHeightScale = if (baseHeightPx > containerH) {
+                (containerH / baseHeightPx).coerceIn(0.35f, 1f)
+            } else {
+                1f
+            }
+            val minScale = fitHeightScale
 
-        // Invisible Right Edge Click/Accessibility Zone (Next Page)
-        if (currentPage < totalPages && scale <= 1.05f) {
-            Box(
-                modifier = Modifier
-                    .align(Alignment.CenterEnd)
-                    .width(56.dp)
-                    .fillMaxHeight()
-                    .semantics {
-                        contentDescription = "Next Page"
-                        onClick {
-                            onNextPage()
-                            true
-                        }
-                    }
-                    .testTag("page_nav_next_btn")
-            )
-        }
+            fun clampOffset(rawX: Float, rawY: Float, targetScale: Float): Offset {
+                val scaledW = baseWidthPx * targetScale
+                val scaledH = baseHeightPx * targetScale
+                val clampedX = if (scaledW > containerW) {
+                    val maxOffsetX = (scaledW - containerW) / 2f
+                    rawX.coerceIn(-maxOffsetX, maxOffsetX)
+                } else {
+                    0f
+                }
+                val clampedY = if (scaledH > containerH) {
+                    val minOffsetY = -(scaledH - containerH)
+                    rawY.coerceIn(minOffsetY, 0f)
+                } else {
+                    (containerH - scaledH) / 2f
+                }
+                return Offset(clampedX, clampedY)
+            }
 
-        // Minimal unobtrusive top indicator (auto-hides in immersive mode)
-        AnimatedVisibility(
-            visible = !isImmersiveMode || scale > 1.15f,
-            enter = fadeIn(),
-            exit = fadeOut(),
-            modifier = Modifier
-                .align(Alignment.TopCenter)
-                .padding(top = 8.dp)
-        ) {
-            Row(verticalAlignment = Alignment.CenterVertically) {
-                if (!isImmersiveMode) {
-                    Surface(
-                        color = Color(0xAA000000),
-                        shape = RoundedCornerShape(16.dp)
-                    ) {
-                        Row(
-                            modifier = Modifier.padding(horizontal = 10.dp, vertical = 4.dp),
-                            verticalAlignment = Alignment.CenterVertically
-                        ) {
-                            Text(
-                                text = if (currentPage == 1) "Front • 1 / $totalPages" else "$currentPage / $totalPages",
-                                color = Color.White.copy(alpha = 0.92f),
-                                fontSize = 11.sp,
-                                fontWeight = FontWeight.Medium
+            fun animateCarouselTo(
+                targetOffset: Float,
+                initialVelocity: Float = 0f,
+                commitDirection: Int = 0
+            ) {
+                carouselAnimJob?.cancel()
+                if (commitDirection != 0) {
+                    isCommittingCarousel = true
+                }
+                val startOffset = carouselOffsetPx
+                carouselAnimJob = scope.launch {
+                    try {
+                        animate(
+                            initialValue = startOffset,
+                            targetValue = targetOffset,
+                            initialVelocity = initialVelocity,
+                            animationSpec = spring(
+                                dampingRatio = Spring.DampingRatioNoBouncy,
+                                stiffness = Spring.StiffnessMediumLow
                             )
-                            if (hasHdBitmap) {
-                                Spacer(modifier = Modifier.width(6.dp))
-                                Icon(
-                                    imageVector = Icons.Default.HighQuality,
-                                    contentDescription = "High-Def PDF Loaded",
-                                    tint = Color(0xFF4ADE80),
-                                    modifier = Modifier.size(14.dp)
-                                )
+                        ) { value, _ ->
+                            carouselOffsetPx = value
+                        }
+                        if (commitDirection > 0) {
+                            if (latestIsViewingPaper) latestNextPage() else latestNextDay()
+                        } else if (commitDirection < 0) {
+                            if (latestIsViewingPaper) latestPrevPage() else latestPrevDay()
+                        }
+                    } finally {
+                        if (commitDirection != 0) {
+                            isCommittingCarousel = false
+                        }
+                    }
+                }
+            }
+
+            LaunchedEffect(baseWidthPx, baseHeightPx, containerW, containerH) {
+                offset = clampOffset(offset.x, offset.y, scale)
+            }
+
+            Box(
+                modifier = Modifier
+                    .fillMaxSize()
+                    .pointerInput(
+                        edition.date,
+                        displayedPage,
+                        isViewingPaper,
+                        baseWidthPx,
+                        baseHeightPx,
+                        containerW,
+                        containerH
+                    ) {
+                        val touchSlop = viewConfiguration.touchSlop
+                        val edgeDeadzonePx = 10.dp.toPx()
+                        val minFlickDragPx = 32.dp.toPx()
+                        val flickVelocityThreshold = 750.dp.toPx()
+
+                        awaitEachGesture {
+                            awaitFirstDown(requireUnconsumed = false)
+                            if (isCommittingCarousel) return@awaitEachGesture
+
+                            // Cancel any in-flight bounce-back animation so the user can grab mid-flight
+                            carouselAnimJob?.cancel()
+                            carouselAnimJob = null
+
+                            val velocityTracker = VelocityTracker()
+                            var zoom = 1f
+                            var pan = Offset.Zero
+                            var pastTouchSlop = false
+                            var hadMultiTouch = false
+                            var totalDragX = 0f
+                            var totalDragY = 0f
+                            var zoomedEdgePushX = 0f
+                            var gestureUsedZoomedPull = false
+                            var singleFingerMode = if (abs(carouselOffsetPx) > 0.5f) {
+                                ReaderSingleFingerGesture.HorizontalSwipe
+                            } else {
+                                ReaderSingleFingerGesture.Undecided
+                            }
+
+                            do {
+                                val event = awaitPointerEvent()
+                                val canceled = event.changes.any { it.isConsumed }
+                                if (!canceled) {
+                                    val pressedChanges = event.changes.filter { it.pressed }
+                                    val pointerCount = pressedChanges.size
+                                    val zoomChange = event.calculateZoom()
+                                    val panChange = event.calculatePan()
+
+                                    if (pointerCount >= 2) {
+                                        hadMultiTouch = true
+                                        velocityTracker.resetTracking()
+                                        if (carouselOffsetPx != 0f) {
+                                            carouselOffsetPx = 0f
+                                        }
+                                        if (!pastTouchSlop) {
+                                            zoom *= zoomChange
+                                            pan += panChange
+                                            val centroidSize = event.calculateCentroidSize(useCurrent = false)
+                                            val zoomMotion = abs(1f - zoom) * centroidSize
+                                            val panMotion = pan.getDistance()
+                                            if (zoomMotion > touchSlop || panMotion > touchSlop) {
+                                                pastTouchSlop = true
+                                            }
+                                        }
+
+                                        if (pastTouchSlop) {
+                                            val centroid = event.calculateCentroid(useCurrent = false)
+                                            val oldScale = scale
+                                            val newScale = (oldScale * zoomChange).coerceIn(minScale, 8f)
+                                            val zoomFactor = newScale / oldScale
+                                            val pivotX = containerW / 2f
+                                            val pivotY = 0f
+
+                                            val targetX = centroid.x -
+                                                (centroid.x - offset.x - pivotX) * zoomFactor -
+                                                pivotX + panChange.x
+                                            val targetY = centroid.y -
+                                                (centroid.y - offset.y - pivotY) * zoomFactor -
+                                                pivotY + panChange.y
+
+                                            scale = newScale
+                                            offset = clampOffset(targetX, targetY, newScale)
+
+                                            event.changes.forEach {
+                                                if (it.positionChanged()) {
+                                                    it.consume()
+                                                }
+                                            }
+                                        }
+                                    } else if (pointerCount == 1) {
+                                        val primaryChange = pressedChanges.first()
+                                        if (!hadMultiTouch) {
+                                            velocityTracker.addPosition(
+                                                primaryChange.uptimeMillis,
+                                                primaryChange.position
+                                            )
+                                        }
+
+                                        if (scale > 1.02f) {
+                                            if (!pastTouchSlop) {
+                                                pan += panChange
+                                                if (pan.getDistance() > touchSlop) {
+                                                    pastTouchSlop = true
+                                                }
+                                            }
+                                            if (pastTouchSlop && panChange != Offset.Zero) {
+                                                val currentSlide = carouselOffsetPx
+                                                if (!hadMultiTouch && abs(currentSlide) > 0.5f) {
+                                                    // Actively pulling adjacent page/edition from the zoomed edge
+                                                    gestureUsedZoomedPull = true
+                                                    val candidate = currentSlide + panChange.x
+                                                    if (currentSlide < 0f) {
+                                                        if (candidate < 0f) {
+                                                            carouselOffsetPx = candidate.coerceIn(-pageStridePx, 0f)
+                                                        } else {
+                                                            carouselOffsetPx = 0f
+                                                            zoomedEdgePushX = 0f
+                                                            offset = clampOffset(
+                                                                offset.x + candidate,
+                                                                offset.y + panChange.y,
+                                                                scale
+                                                            )
+                                                        }
+                                                    } else {
+                                                        if (candidate > 0f) {
+                                                            carouselOffsetPx = candidate.coerceIn(0f, pageStridePx)
+                                                        } else {
+                                                            carouselOffsetPx = 0f
+                                                            zoomedEdgePushX = 0f
+                                                            offset = clampOffset(
+                                                                offset.x + candidate,
+                                                                offset.y + panChange.y,
+                                                                scale
+                                                            )
+                                                        }
+                                                    }
+                                                } else {
+                                                    val rawX = offset.x + panChange.x
+                                                    val rawY = offset.y + panChange.y
+                                                    val clamped = clampOffset(rawX, rawY, scale)
+                                                    val overflowX = rawX - clamped.x
+                                                    offset = clamped
+
+                                                    if (!hadMultiTouch && overflowX != 0f) {
+                                                        val isHorizontalPush = abs(panChange.x) > abs(panChange.y) * 1.15f
+                                                        if (overflowX < 0f && latestHasNextSlot && isHorizontalPush) {
+                                                            zoomedEdgePushX += overflowX
+                                                            if (zoomedEdgePushX < -edgeDeadzonePx) {
+                                                                gestureUsedZoomedPull = true
+                                                                carouselOffsetPx = (zoomedEdgePushX + edgeDeadzonePx)
+                                                                    .coerceIn(-pageStridePx, 0f)
+                                                            }
+                                                        } else if (overflowX > 0f && latestHasPrevSlot && isHorizontalPush) {
+                                                            zoomedEdgePushX += overflowX
+                                                            if (zoomedEdgePushX > edgeDeadzonePx) {
+                                                                gestureUsedZoomedPull = true
+                                                                carouselOffsetPx = (zoomedEdgePushX - edgeDeadzonePx)
+                                                                    .coerceIn(0f, pageStridePx)
+                                                            }
+                                                        } else {
+                                                            // No adjacent sheet on this side: stop strictly at the paper border
+                                                            zoomedEdgePushX = 0f
+                                                        }
+                                                    } else if (overflowX == 0f) {
+                                                        zoomedEdgePushX = 0f
+                                                    }
+                                                }
+
+                                                event.changes.forEach {
+                                                    if (it.positionChanged()) {
+                                                        it.consume()
+                                                    }
+                                                }
+                                            }
+                                        } else if (!hadMultiTouch) {
+                                            totalDragX += panChange.x
+                                            totalDragY += panChange.y
+
+                                            if (singleFingerMode == ReaderSingleFingerGesture.Undecided &&
+                                                (abs(totalDragX) > touchSlop || abs(totalDragY) > touchSlop)
+                                            ) {
+                                                singleFingerMode = if (abs(totalDragX) > abs(totalDragY) * 1.15f) {
+                                                    ReaderSingleFingerGesture.HorizontalSwipe
+                                                } else {
+                                                    ReaderSingleFingerGesture.VerticalScroll
+                                                }
+                                            }
+
+                                            when (singleFingerMode) {
+                                                ReaderSingleFingerGesture.HorizontalSwipe -> {
+                                                    val nextVal = carouselOffsetPx + panChange.x
+                                                    carouselOffsetPx = when {
+                                                        nextVal < 0f -> {
+                                                            if (latestHasNextSlot) {
+                                                                nextVal.coerceIn(-pageStridePx, 0f)
+                                                            } else if (!latestIsViewingPaper) {
+                                                                // Browse mode at newest edition: gentle rubber-band fling-back
+                                                                (carouselOffsetPx + panChange.x * 0.25f)
+                                                                    .coerceIn(-containerW * 0.12f, 0f)
+                                                            } else {
+                                                                // Reading mode on last page: strict border stop
+                                                                0f
+                                                            }
+                                                        }
+                                                        nextVal > 0f -> {
+                                                            if (latestHasPrevSlot) {
+                                                                nextVal.coerceIn(0f, pageStridePx)
+                                                            } else if (!latestIsViewingPaper) {
+                                                                // Browse mode at earliest edition: gentle rubber-band fling-back
+                                                                (carouselOffsetPx + panChange.x * 0.25f)
+                                                                    .coerceIn(0f, containerW * 0.12f)
+                                                            } else {
+                                                                // Reading mode on first page: strict border stop
+                                                                0f
+                                                            }
+                                                        }
+                                                        else -> 0f
+                                                    }
+
+                                                    event.changes.forEach {
+                                                        if (it.positionChanged()) {
+                                                            it.consume()
+                                                        }
+                                                    }
+                                                }
+                                                ReaderSingleFingerGesture.VerticalScroll -> {
+                                                    if (panChange.y != 0f) {
+                                                        offset = clampOffset(
+                                                            offset.x,
+                                                            offset.y + panChange.y,
+                                                            scale
+                                                        )
+                                                        event.changes.forEach {
+                                                            if (it.positionChanged()) {
+                                                                it.consume()
+                                                            }
+                                                        }
+                                                    }
+                                                }
+                                                ReaderSingleFingerGesture.Undecided -> Unit
+                                            }
+                                        }
+                                    }
+                                }
+                            } while (!canceled && event.changes.any { it.pressed })
+
+                            val finalOffset = carouselOffsetPx
+                            if (abs(finalOffset) > 0.5f) {
+                                val velocityX = velocityTracker.calculateVelocity().x
+                                val commitNext: Boolean
+                                val commitPrev: Boolean
+
+                                if (gestureUsedZoomedPull || scale > 1.02f) {
+                                    // Zoomed-in mode requires dragging past a deliberate distance threshold
+                                    // so normal panning near the edge bounces cleanly back instead of flipping.
+                                    val zoomedCommitThreshold = containerW * 0.28f
+                                    commitNext = latestHasNextSlot && finalOffset <= -zoomedCommitThreshold
+                                    commitPrev = latestHasPrevSlot && finalOffset >= zoomedCommitThreshold
+                                } else {
+                                    // Normal 1x view commits on crossing distance threshold OR a brisk flick
+                                    val normalCommitThreshold = containerW * 0.24f
+                                    commitNext = latestHasNextSlot && (
+                                        finalOffset <= -normalCommitThreshold ||
+                                            (velocityX < -flickVelocityThreshold && finalOffset < -minFlickDragPx)
+                                        )
+                                    commitPrev = latestHasPrevSlot && (
+                                        finalOffset >= normalCommitThreshold ||
+                                            (velocityX > flickVelocityThreshold && finalOffset > minFlickDragPx)
+                                        )
+                                }
+
+                                when {
+                                    commitNext -> {
+                                        animateCarouselTo(
+                                            targetOffset = -pageStridePx,
+                                            initialVelocity = velocityX.coerceAtMost(0f),
+                                            commitDirection = 1
+                                        )
+                                    }
+                                    commitPrev -> {
+                                        animateCarouselTo(
+                                            targetOffset = pageStridePx,
+                                            initialVelocity = velocityX.coerceAtLeast(0f),
+                                            commitDirection = -1
+                                        )
+                                    }
+                                    else -> {
+                                        animateCarouselTo(
+                                            targetOffset = 0f,
+                                            initialVelocity = 0f,
+                                            commitDirection = 0
+                                        )
+                                    }
+                                }
                             }
                         }
                     }
+                    .pointerInput(
+                        edition.date,
+                        displayedPage,
+                        isViewingPaper,
+                        baseWidthPx,
+                        baseHeightPx,
+                        containerW,
+                        containerH
+                    ) {
+                        detectTapGestures(
+                            onDoubleTap = { tapOffset ->
+                                if (isCommittingCarousel || abs(carouselOffsetPx) > 1f) return@detectTapGestures
+                                if (scale > 1.15f || scale < 0.96f) {
+                                    scale = 1f
+                                    offset = Offset.Zero
+                                } else {
+                                    val oldScale = scale
+                                    val targetScale = 2.6f
+                                    val zoomFactor = targetScale / oldScale
+                                    val pivotX = containerW / 2f
+                                    val pivotY = 0f
+
+                                    val targetX = tapOffset.x -
+                                        (tapOffset.x - offset.x - pivotX) * zoomFactor -
+                                        pivotX
+                                    val targetY = tapOffset.y -
+                                        (tapOffset.y - offset.y - pivotY) * zoomFactor -
+                                        pivotY
+
+                                    scale = targetScale
+                                    offset = clampOffset(targetX, targetY, targetScale)
+                                }
+                            },
+                            onTap = { tapOffset ->
+                                if (isCommittingCarousel || abs(carouselOffsetPx) > 1f) return@detectTapGestures
+                                if (latestIsViewingPaper && scale <= 1.05f) {
+                                    val leftEdgeLimit = size.width * 0.20f
+                                    val rightEdgeStart = size.width * 0.80f
+                                    when {
+                                        tapOffset.x < leftEdgeLimit && latestCurrentPage > 1 -> {
+                                            animateCarouselTo(
+                                                targetOffset = pageStridePx,
+                                                commitDirection = -1
+                                            )
+                                        }
+                                        tapOffset.x > rightEdgeStart && latestCurrentPage < latestTotalPages -> {
+                                            animateCarouselTo(
+                                                targetOffset = -pageStridePx,
+                                                commitDirection = 1
+                                            )
+                                        }
+                                    }
+                                }
+                            }
+                        )
+                    }
+            ) {
+                // Previous Page / Previous Edition waiting just off-screen to the left
+                if (hasPrevSlot && carouselOffsetPx > 0.5f) {
+                    AdjacentSheetSlot(
+                        bitmap = prevPageBitmap,
+                        painter = prevPreviewPainter,
+                        containerW = containerW,
+                        contentDescription = if (isViewingPaper) {
+                            "Page ${currentPage - 1}"
+                        } else {
+                            "Previous Edition"
+                        },
+                        translationXProvider = { -pageStridePx + carouselOffsetPx }
+                    )
                 }
 
-                if (scale > 1.15f) {
-                    Surface(
-                        onClick = {
-                            scale = 1f
-                            offset = Offset.Zero
+                // Active / Current Page or Front Page
+                val isCurrentSheetLoading = (cachedPdfFile != null && isRenderingPdf && pageBitmap == null) ||
+                    (cachedPdfFile == null && (previewState is AsyncImagePainter.State.Loading || previewState is AsyncImagePainter.State.Empty))
+
+                Box(
+                    modifier = Modifier
+                        .fillMaxSize()
+                        .graphicsLayer {
+                            transformOrigin = TransformOrigin(0.5f, 0f)
+                            scaleX = scale
+                            scaleY = scale
+                            translationX = offset.x + carouselOffsetPx
+                            translationY = offset.y
                         },
-                        color = Color(0xCC000000),
-                        shape = CircleShape,
+                    contentAlignment = Alignment.TopCenter
+                ) {
+                    if (pageBitmap != null) {
+                        Image(
+                            bitmap = pageBitmap!!.asImageBitmap(),
+                            contentDescription = "Page $displayedPage (High-Def PDF)",
+                            contentScale = ContentScale.FillBounds,
+                            modifier = Modifier
+                                .wrapContentSize(align = Alignment.TopCenter, unbounded = true)
+                                .size(width = baseWidthDp, height = baseHeightDp)
+                                .background(NewsprintWhite)
+                                .testTag("hd_page_image")
+                        )
+                    } else if (cachedPdfFile == null || displayedPage == 1) {
+                        Image(
+                            painter = previewPainter,
+                            contentDescription = "Front Page for ${edition.date.formatShortDisplay()}",
+                            contentScale = ContentScale.FillBounds,
+                            modifier = Modifier
+                                .wrapContentSize(align = Alignment.TopCenter, unbounded = true)
+                                .size(width = baseWidthDp, height = baseHeightDp)
+                                .background(NewsprintWhite)
+                                .testTag("front_page_cover_image")
+                        )
+                    }
+                }
+
+                // Move loading placeholder in lockstep with the active sheet during carousel slides
+                if (isCurrentSheetLoading) {
+                    Box(
                         modifier = Modifier
-                            .padding(start = 6.dp)
-                            .size(30.dp)
-                            .testTag("reset_zoom_button")
+                            .fillMaxSize()
+                            .graphicsLayer {
+                                translationX = carouselOffsetPx
+                            },
+                        contentAlignment = Alignment.Center
                     ) {
-                        Box(contentAlignment = Alignment.Center) {
-                            Icon(
-                                imageVector = Icons.Default.ZoomOutMap,
-                                contentDescription = "Reset Zoom",
-                                tint = Color.White,
-                                modifier = Modifier.size(16.dp)
-                            )
+                        EditionImageLoadingPlaceholder()
+                    }
+                }
+
+                // Next Page / Next Edition waiting just off-screen to the right
+                if (hasNextSlot && carouselOffsetPx < -0.5f) {
+                    AdjacentSheetSlot(
+                        bitmap = nextPageBitmap,
+                        painter = nextPreviewPainter,
+                        containerW = containerW,
+                        contentDescription = if (isViewingPaper) {
+                            "Page ${currentPage + 1}"
+                        } else {
+                            "Next Edition"
+                        },
+                        translationXProvider = { pageStridePx + carouselOffsetPx }
+                    )
+                }
+            }
+
+            if (cachedPdfFile == null && previewState is AsyncImagePainter.State.Error) {
+                Text(
+                    text = "Front page preview unavailable.\nTap 'Download to read this edition' below.",
+                    color = MaterialTheme.colorScheme.onSurfaceVariant,
+                    fontSize = 13.sp,
+                    modifier = Modifier
+                        .align(Alignment.Center)
+                        .padding(24.dp)
+                )
+            }
+
+            // Invisible Left/Right Edge Page-Turn Accessibility Zones (active only when an adjacent page exists)
+            if (isViewingPaper && currentPage > 1 && scale <= 1.05f) {
+                Box(
+                    modifier = Modifier
+                        .align(Alignment.CenterStart)
+                        .width(56.dp)
+                        .fillMaxHeight()
+                        .semantics {
+                            contentDescription = "Previous Page"
+                            onClick {
+                                onPrevPage()
+                                true
+                            }
+                        }
+                        .testTag("page_nav_prev_btn")
+                )
+            }
+
+            if (isViewingPaper && currentPage < totalPages && scale <= 1.05f) {
+                Box(
+                    modifier = Modifier
+                        .align(Alignment.CenterEnd)
+                        .width(56.dp)
+                        .fillMaxHeight()
+                        .semantics {
+                            contentDescription = "Next Page"
+                            onClick {
+                                onNextPage()
+                                true
+                            }
+                        }
+                        .testTag("page_nav_next_btn")
+                )
+            }
+
+            // Floating Reset Zoom Pill when zoomed in or pinched out
+            androidx.compose.animation.AnimatedVisibility(
+                visible = scale > 1.15f || scale < 0.96f,
+                enter = fadeIn(),
+                exit = fadeOut(),
+                modifier = Modifier
+                    .align(Alignment.BottomCenter)
+                    .padding(bottom = 16.dp)
+            ) {
+                Surface(
+                    onClick = {
+                        scale = 1f
+                        offset = Offset.Zero
+                    },
+                    color = MaterialTheme.colorScheme.primary,
+                    shape = CircleShape,
+                    shadowElevation = 4.dp,
+                    modifier = Modifier
+                        .size(48.dp)
+                        .testTag("reset_zoom_button")
+                ) {
+                    Box(contentAlignment = Alignment.Center) {
+                        Icon(
+                            imageVector = Icons.Default.ZoomOutMap,
+                            contentDescription = "Reset Zoom",
+                            tint = Color.White,
+                            modifier = Modifier.size(20.dp)
+                        )
+                    }
+                }
+            }
+        }
+
+        // Bottom Bar:
+        // - Reading Mode (after hitting button): Sliding page-number span « 1 - 10 »
+        // - Browse Mode (before hitting button): Full-width Read / Download progress button
+        if (isViewingPaper) {
+            SlidingPageIndicatorBar(
+                currentPage = currentPage,
+                totalPages = totalPages,
+                onSelectPage = onSelectPage,
+                onPrevPage = onPrevPage,
+                onNextPage = onNextPage
+            )
+        } else {
+            ReadEditionBottomBar(
+                isCached = cachedPdfFile != null,
+                downloadProgress = downloadProgress,
+                onButtonClick = onOpenPaper
+            )
+        }
+    }
+}
+
+@Composable
+private fun AdjacentSheetSlot(
+    bitmap: Bitmap?,
+    painter: AsyncImagePainter?,
+    containerW: Float,
+    contentDescription: String,
+    translationXProvider: () -> Float
+) {
+    val density = LocalDensity.current
+    val slotAspect = when {
+        bitmap != null -> bitmap.width.toFloat() / bitmap.height.toFloat().coerceAtLeast(1f)
+        painter != null &&
+            painter.intrinsicSize.isSpecified &&
+            painter.intrinsicSize.width > 0f &&
+            painter.intrinsicSize.height > 0f -> {
+            painter.intrinsicSize.width / painter.intrinsicSize.height
+        }
+        else -> 300f / 550f
+    }
+
+    val sheetWidthDp = with(density) { containerW.toDp() }
+    val sheetHeightDp = with(density) { (containerW / slotAspect).toDp() }
+
+    Box(
+        modifier = Modifier
+            .fillMaxSize()
+            .graphicsLayer {
+                translationX = translationXProvider()
+            },
+        contentAlignment = Alignment.TopCenter
+    ) {
+        when {
+            bitmap != null -> {
+                Image(
+                    bitmap = bitmap.asImageBitmap(),
+                    contentDescription = contentDescription,
+                    contentScale = ContentScale.FillBounds,
+                    modifier = Modifier
+                        .wrapContentSize(align = Alignment.TopCenter, unbounded = true)
+                        .size(width = sheetWidthDp, height = sheetHeightDp)
+                        .background(NewsprintWhite)
+                )
+            }
+            painter != null -> {
+                val isPainterLoading = painter.state is AsyncImagePainter.State.Loading ||
+                    painter.state is AsyncImagePainter.State.Empty
+                Box(
+                    modifier = Modifier
+                        .fillMaxSize()
+                        .background(NewsprintWhite),
+                    contentAlignment = Alignment.TopCenter
+                ) {
+                    Image(
+                        painter = painter,
+                        contentDescription = contentDescription,
+                        contentScale = ContentScale.FillBounds,
+                        modifier = Modifier
+                            .wrapContentSize(align = Alignment.TopCenter, unbounded = true)
+                            .size(width = sheetWidthDp, height = sheetHeightDp)
+                    )
+                    if (isPainterLoading) {
+                        Box(
+                            modifier = Modifier.fillMaxSize(),
+                            contentAlignment = Alignment.Center
+                        ) {
+                            EditionImageLoadingPlaceholder()
                         }
                     }
                 }
             }
-        }
-
-        // Explicit User Choice: Load Full Edition (PDF into app cache) when not yet downloaded
-        AnimatedVisibility(
-            visible = !hasHdBitmap && (!isImmersiveMode || downloadProgress != null),
-            enter = fadeIn(),
-            exit = fadeOut(),
-            modifier = Modifier
-                .align(Alignment.BottomCenter)
-                .windowInsetsPadding(WindowInsets.navigationBars)
-                .padding(bottom = 12.dp)
-        ) {
-            if (downloadProgress != null) {
-                Surface(
-                    color = Color(0xEE1E293B),
-                    shape = RoundedCornerShape(24.dp),
-                    shadowElevation = 4.dp
+            else -> {
+                Box(
+                    modifier = Modifier
+                        .fillMaxSize()
+                        .background(NewsprintWhite),
+                    contentAlignment = Alignment.Center
                 ) {
-                    Row(
-                        modifier = Modifier.padding(horizontal = 16.dp, vertical = 10.dp),
-                        verticalAlignment = Alignment.CenterVertically
-                    ) {
-                        CircularProgressIndicator(
-                            strokeWidth = 2.dp,
-                            color = Color(0xFF93C5FD),
-                            modifier = Modifier.size(16.dp)
-                        )
-                        Spacer(modifier = Modifier.width(10.dp))
-                        Text(
-                            text = "Caching Edition (${(downloadProgress * 100).toInt()}%)...",
-                            color = Color.White,
-                            fontSize = 12.sp,
-                            fontWeight = FontWeight.SemiBold
-                        )
-                    }
-                }
-            } else {
-                val sizeLabel = if (pdfSizeBytes > 0) {
-                    val mb = pdfSizeBytes / (1024f * 1024f)
-                    " (${String.format("%.1f", mb)} MB)"
-                } else {
-                    ""
-                }
-
-                FilledTonalButton(
-                    onClick = onLoadEditionToCache,
-                    shape = RoundedCornerShape(24.dp),
-                    colors = ButtonDefaults.filledTonalButtonColors(
-                        containerColor = Color(0xE61E293B),
-                        contentColor = Color.White
-                    ),
-                    modifier = Modifier.testTag("load_edition_pdf_btn")
-                ) {
-                    Icon(
-                        imageVector = Icons.Default.Download,
-                        contentDescription = null,
-                        tint = Color(0xFF93C5FD),
-                        modifier = Modifier.size(16.dp)
-                    )
-                    Spacer(modifier = Modifier.width(8.dp))
-                    Text(
-                        text = "View HD Edition$sizeLabel",
-                        fontSize = 12.sp,
-                        fontWeight = FontWeight.SemiBold
-                    )
+                    EditionImageLoadingPlaceholder()
                 }
             }
         }
+    }
+}
+
+@Composable
+private fun EditionImageLoadingPlaceholder() {
+    Column(
+        horizontalAlignment = Alignment.CenterHorizontally,
+        verticalArrangement = Arrangement.Center,
+        modifier = Modifier
+            .padding(24.dp)
+            .testTag("edition_image_loading_placeholder")
+    ) {
+        CircularProgressIndicator(
+            color = MaterialTheme.colorScheme.primary,
+            strokeWidth = 2.5.dp,
+            modifier = Modifier.size(30.dp)
+        )
+        Spacer(modifier = Modifier.height(10.dp))
+        Text(
+            text = "Image loading...",
+            fontSize = 13.sp,
+            fontWeight = FontWeight.Medium,
+            color = MaterialTheme.colorScheme.onSurfaceVariant
+        )
     }
 }

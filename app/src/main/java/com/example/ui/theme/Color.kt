@@ -2,20 +2,21 @@ package com.example.ui.theme
 
 import androidx.compose.ui.graphics.Color
 
-val InkNavy = Color(0xFF0F172A)
-val PaperWhite = Color(0xFFF8FAFC)
-val SlateNavy = Color(0xFF1E293B)
-val LightSlate = Color(0xFF334155)
-val BorderGrey = Color(0xFFE2E8F0)
-val MutedText = Color(0xFF64748B)
+// Light Newsprint & Editorial Burgundy Palette
+val NewsprintCream = Color(0xFFF7F4EC)
+val NewsprintPaper = Color(0xFFFCFBF8)
+val NewsprintWhite = Color(0xFFFFFFFF)
+val NewsprintVariant = Color(0xFFEDE8DC)
+val NewsprintRule = Color(0xFFD5CCB9)
 
-val AccentGold = Color(0xFFD97706)
-val AccentGoldLight = Color(0xFFFDE68A)
+val InkBlack = Color(0xFF1A1917)
+val MutedSepia = Color(0xFF6B655B)
 
-val BookmarkletGreen = Color(0xFF28A745)
-val BookmarkletGreenDark = Color(0xFF1E7E34)
+val EditorialBurgundy = Color(0xFF8B1E2B)
+val EditorialBurgundyLight = Color(0xFFF3DCDF)
+val EditorialBurgundyDark = Color(0xFF68141F)
 
-val DarkSurface = Color(0xFF181C24)
-val DarkBackground = Color(0xFF0F1216)
-val DarkCard = Color(0xFF222730)
-val DarkText = Color(0xFFE6EDF3)
+val StarBlue = Color(0xFF0088CE)
+val StarRed = Color(0xFFE30613)
+val StarYellow = Color(0xFFFFD100)
+val StarGreen = Color(0xFF009E60)

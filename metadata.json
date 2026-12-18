@@ -1,6 +1,6 @@
 {
-  "name": "PE Dash",
-  "description": "Browse and view daily Press Enterprise newspaper editions, front page previews, and complete edition pages with intuitive date navigation.",
+  "name": "PE Desk",
+  "description": "Browse and read daily Press Enterprise newspaper editions with instant front-page previews, cached high-definition PDF reading, and intuitive date navigation.",
   "requestFramePermissions": [],
   "majorCapabilities": ["MAJOR_CAPABILITY_SERVER_SIDE_GEMINI_API"]
 }

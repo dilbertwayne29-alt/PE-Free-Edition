@@ -10,7 +10,25 @@ data class EditionDate(
     val year: Int,
     val month: Int, // 1 - 12
     val day: Int    // 1 - 31
-) {
+) : Comparable<EditionDate> {
+    override fun compareTo(other: EditionDate): Int {
+        if (year != other.year) return year.compareTo(other.year)
+        if (month != other.month) return month.compareTo(other.month)
+        return day.compareTo(other.day)
+    }
+
+    fun isAfter(other: EditionDate): Boolean = this > other
+
+    fun isBefore(other: EditionDate): Boolean = this < other
+
+    fun coerceIn(min: EditionDate, max: EditionDate): EditionDate {
+        return when {
+            this < min -> min
+            this > max -> max
+            else -> this
+        }
+    }
+
     val monthPadded: String
         get() = month.toString().padStart(2, '0')
 
@@ -35,6 +53,12 @@ data class EditionDate(
         return "https://s3.us-east-1.amazonaws.com/pages.pressenterpriseonline.com/content/$year/$monthPadded/$dayPadded/$year-$monthPadded-$dayPadded-$pageStr-300W.jpg"
     }
 
+    fun formatNewspaperBanner(): String {
+        val cal = toCalendar()
+        val sdf = SimpleDateFormat("EEEE, MMMM d, yyyy", Locale.US)
+        return sdf.format(cal.time).uppercase(Locale.US)
+    }
+
     fun formatDisplay(): String {
         val cal = toCalendar()
         val sdf = SimpleDateFormat("EEEE, MMM d, yyyy", Locale.US)
@@ -44,6 +68,12 @@ data class EditionDate(
     fun formatShortDisplay(): String {
         val cal = toCalendar()
         val sdf = SimpleDateFormat("EEE, MMM d, yyyy", Locale.US)
+        return sdf.format(cal.time)
+    }
+
+    fun formatCompactDisplay(): String {
+        val cal = toCalendar()
+        val sdf = SimpleDateFormat("MMM d, yyyy", Locale.US)
         return sdf.format(cal.time)
     }
 
@@ -66,7 +96,7 @@ data class EditionDate(
     fun toUtcMillis(): Long {
         val cal = Calendar.getInstance(TimeZone.getTimeZone("UTC"))
         cal.clear()
-        cal.set(year, month - 1, day, 12, 0, 0)
+        cal.set(year, month - 1, day, 0, 0, 0)
         return cal.timeInMillis
     }
 
@@ -89,9 +119,27 @@ data class EditionDate(
     }
 
     companion object {
+        // Fallback start of the Press Enterprise digital archive (late November 2012)
+        // refined dynamically against the archive and persisted locally.
+        val DEFAULT_EARLIEST_EDITION = EditionDate(year = 2012, month = 11, day = 20)
+
         fun today(): EditionDate {
             val cal = Calendar.getInstance()
             return fromCalendar(cal)
+        }
+
+        fun easternToday(): EditionDate {
+            val cal = Calendar.getInstance(TimeZone.getTimeZone("America/New_York"))
+            return fromCalendar(cal)
+        }
+
+        /**
+         * Highest plausible edition date right now across local & Press Enterprise Eastern Time.
+         */
+        fun latestCandidateDate(): EditionDate {
+            val local = today()
+            val eastern = easternToday()
+            return if (eastern > local) eastern else local
         }
 
         fun fromCalendar(cal: Calendar): EditionDate {
@@ -111,6 +159,15 @@ data class EditionDate(
                 day = cal.get(Calendar.DAY_OF_MONTH)
             )
         }
+
+        fun fromDateKey(dateKey: String): EditionDate? {
+            if (dateKey.length != 8) return null
+            val y = dateKey.substring(0, 4).toIntOrNull() ?: return null
+            val m = dateKey.substring(4, 6).toIntOrNull() ?: return null
+            val d = dateKey.substring(6, 8).toIntOrNull() ?: return null
+            if (m !in 1..12 || d !in 1..31) return null
+            return EditionDate(y, m, d)
+        }
     }
 }
 
@@ -124,7 +181,7 @@ data class EditionInfo(
     val isAvailable: Boolean,
     val pageCount: Int,
     val pdfSize: Long,
-    val pages: List<PageItem>,
+    val frontPageUrl: String,
     val errorMessage: String? = null
 )
 
@@ -146,9 +203,4 @@ data class DashboardLog(
             )
         }
     }
-}
-
-enum class ViewMode {
-    FAST_PREVIEW,  // High-efficiency fast front-page & thumbnail strip (300W images, ~80KB)
-    HIGH_DEF_PDF   // Crisp native PdfRenderer high-definition page reader (rendered vector sharpness)
 }
