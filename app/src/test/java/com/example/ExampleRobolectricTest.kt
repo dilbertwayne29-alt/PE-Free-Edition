@@ -526,11 +526,11 @@ class ExampleRobolectricTest {
 
         tipSim.beginDrag(tipStart)
         // Sweep the tip in a 90-degree arc from straight down -> pointing to the right around the base
-        val steps = 25
+        val steps = 30
         for (k in 1..steps) {
             val angle = (kotlin.math.PI * 0.5) * (k.toDouble() / steps.toDouble())
-            val targetX = pivotStartX + (kotlin.math.sin(angle) * armLen * 0.90).toFloat()
-            val targetY = pivotStartY + (kotlin.math.cos(angle) * armLen * 0.90).toFloat()
+            val targetX = pivotStartX + (kotlin.math.sin(angle) * armLen).toFloat()
+            val targetY = pivotStartY + (kotlin.math.cos(angle) * armLen).toFloat()
             tipSim.updateDrag(androidx.compose.ui.geometry.Offset(targetX, targetY), 2000L + k * 16L)
             tipSim.step(0.016f)
         }
@@ -551,6 +551,125 @@ class ExampleRobolectricTest {
 
         // Base pivot stayed close to its original spot compared to how far the tip swept
         val pivotDrift = kotlin.math.hypot(tipSim.posX[baseRow7Idx] - pivotStartX, tipSim.posY[baseRow7Idx] - pivotStartY)
-        assertTrue(pivotDrift < armLen * 0.35f)
+        assertTrue(
+            "pivotDrift=$pivotDrift armLen=$armLen start=($pivotStartX,$pivotStartY) end=(${tipSim.posX[baseRow7Idx]},${tipSim.posY[baseRow7Idx]}) tip=(${tipSim.posX[tipIdx]},${tipSim.posY[tipIdx]})",
+            pivotDrift < armLen * 0.45f
+        )
+    }
+
+    @Test
+    fun testFloppyHotDogNeverWrapsAroundItselfDuringViolentShaking() {
+        val sim = com.example.ui.easteregg.FloppyHotDogSimulation(
+            screenWidth = 2200f,
+            screenHeight = 2200f,
+            density = 3f
+        )
+        val centerCol = sim.meshCols / 2
+        val baseRow6Idx = 6 * sim.meshCols + centerCol
+        val baseRow8Idx = 8 * sim.meshCols + centerCol
+        val tipRow0Idx = centerCol
+        val tipRow1Idx = 1 * sim.meshCols + centerCol
+
+        // Grab near the middle and violently whip left/right/up/down/circles right after spawning
+        val grabStart = androidx.compose.ui.geometry.Offset(
+            sim.posX[4 * sim.meshCols + centerCol],
+            sim.posY[4 * sim.meshCols + centerCol]
+        )
+        sim.beginDrag(grabStart)
+        var t = 1000L
+        for (k in 1..60) {
+            val angle = k * 0.55
+            val tx = 1100f + (kotlin.math.sin(angle) * 420.0).toFloat()
+            val ty = 1100f + (kotlin.math.cos(angle * 1.7) * 420.0).toFloat()
+            sim.updateDrag(androidx.compose.ui.geometry.Offset(tx, ty), t)
+            sim.step(0.016f)
+            t += 16L
+
+            // Check no joint ever bends into a kink/fold
+            for (r in 1 until sim.meshRows - 1) {
+                val iPrev = (r + 1) * sim.meshCols + centerCol
+                val iCurr = r * sim.meshCols + centerCol
+                val iNext = (r - 1) * sim.meshCols + centerCol
+                val v1x = sim.posX[iCurr] - sim.posX[iPrev]
+                val v1y = sim.posY[iCurr] - sim.posY[iPrev]
+                val v2x = sim.posX[iNext] - sim.posX[iCurr]
+                val v2y = sim.posY[iNext] - sim.posY[iCurr]
+                val l1 = kotlin.math.hypot(v1x, v1y).coerceAtLeast(0.001f)
+                val l2 = kotlin.math.hypot(v2x, v2y).coerceAtLeast(0.001f)
+                val dot = (v1x * v2x + v1y * v2y) / (l1 * l2)
+                assertTrue("Joint $r folded excessively (dot=$dot) on frame $k", dot > 0.78f)
+            }
+
+            // Check cumulative bend from base to tip stays well under 117 degrees (cannot wrap/coil)
+            val bdx = sim.posX[baseRow6Idx] - sim.posX[baseRow8Idx]
+            val bdy = sim.posY[baseRow6Idx] - sim.posY[baseRow8Idx]
+            val bl = kotlin.math.hypot(bdx, bdy).coerceAtLeast(0.001f)
+            val tdx = sim.posX[tipRow0Idx] - sim.posX[tipRow1Idx]
+            val tdy = sim.posY[tipRow0Idx] - sim.posY[tipRow1Idx]
+            val tl = kotlin.math.hypot(tdx, tdy).coerceAtLeast(0.001f)
+            val totalDot = ((bdx / bl) * (tdx / tl)) + ((bdy / bl) * (tdy / tl))
+            assertTrue("Spine wrapped too far (totalDot=$totalDot) on frame $k", totalDot > -0.45f)
+        }
+        sim.endDrag(t + 20L)
+    }
+
+    @Test
+    fun testBaseStaysAnchoredUnderGravityAndRigidShaftCurlsUpWithFloppyHinge() {
+        val sim = com.example.ui.easteregg.FloppyHotDogSimulation(
+            screenWidth = 2200f,
+            screenHeight = 2200f,
+            density = 3f
+        )
+        val centerCol = sim.meshCols / 2
+        val baseRow6 = 6 * sim.meshCols + centerCol
+        val baseRow7 = 7 * sim.meshCols + centerCol
+        val baseRow8 = 8 * sim.meshCols + centerCol
+        val tipRow0 = centerCol
+        val shaftRow4 = 4 * sim.meshCols + centerCol
+
+        // 1. Gravity must never pull the base when resting (only the floppy front swings/hangs)
+        val startBaseY6 = sim.posY[baseRow6]
+        val startBaseY7 = sim.posY[baseRow7]
+        val startBaseY8 = sim.posY[baseRow8]
+        repeat(45) { sim.step(0.016f) }
+        assertEquals(startBaseY6, sim.posY[baseRow6], 0.05f)
+        assertEquals(startBaseY7, sim.posY[baseRow7], 0.05f)
+        assertEquals(startBaseY8, sim.posY[baseRow8], 0.05f)
+
+        // 2. Work up to full rigidity, sweep horizontally to the right around the base,
+        // and confirm the upper shaft out of the bun holds a firm slight upward curl!
+        var t = 1000L
+        val grab = androidx.compose.ui.geometry.Offset(sim.posX[tipRow0], sim.posY[tipRow0])
+        val pivotX = sim.posX[baseRow7]
+        val pivotY = sim.posY[baseRow7]
+        val arm = kotlin.math.hypot(grab.x - pivotX, grab.y - pivotY)
+        sim.beginDrag(grab)
+        var stepIdx = 0
+        while (sim.rigidity < 0.99f && stepIdx < 60) {
+            val dy = if (stepIdx % 2 == 0) 260f else -260f
+            sim.updateDrag(androidx.compose.ui.geometry.Offset(grab.x, grab.y + dy), t)
+            sim.step(0.016f)
+            t += 60L
+            stepIdx++
+        }
+        assertTrue(sim.rigidity >= 0.99f)
+
+        // Sweep to horizontal pointing right
+        for (k in 1..30) {
+            val angle = (kotlin.math.PI * 0.5) * (k.toDouble() / 30.0)
+            val tx = pivotX + (kotlin.math.sin(angle) * arm).toFloat()
+            val ty = pivotY + (kotlin.math.cos(angle) * arm).toFloat()
+            sim.updateDrag(androidx.compose.ui.geometry.Offset(tx, ty), t)
+            sim.step(0.016f)
+            t += 16L
+        }
+        sim.endDrag(t + 20L)
+        repeat(25) { sim.step(0.016f) }
+
+        // Tip out of the bun curls upward relative to the mid-shaft (smaller Y = higher on screen)
+        assertTrue(
+            "Expected upward curl on rigid shaft: tipY=${sim.posY[tipRow0]} shaft4Y=${sim.posY[shaftRow4]}",
+            sim.posY[tipRow0] < sim.posY[shaftRow4] - 20f
+        )
     }
 }

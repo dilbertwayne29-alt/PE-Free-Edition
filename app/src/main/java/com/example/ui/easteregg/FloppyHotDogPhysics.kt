@@ -262,7 +262,8 @@ private data class MeshSpring(
     val kind: SpringKind,
     val isBaseSection: Boolean,
     val isTipRow: Boolean,
-    val isCenterCol: Boolean = false
+    val isCenterCol: Boolean = false,
+    val isHingeSpring: Boolean = false
 )
 
 /**
@@ -304,6 +305,8 @@ class FloppyHotDogSimulation(
         private set
     private var grabRow: Int = 4
     private var grabTurnFreedom: Float = 0f
+    private var grabPivotX: Float = 0f
+    private var grabPivotY: Float = 0f
     private var grabCurrDirX: Float = 0f
     private var grabCurrDirY: Float = 1f
     private var lastDragDeltaX: Float = 0f
@@ -355,11 +358,12 @@ class FloppyHotDogSimulation(
         val sinT = sin(tiltRad)
 
         for (r in 0 until meshRows) {
-            // Visible limp curve on the floppy front two-thirds right from frame 0
+            // Visible limp curve on the floppy front two-thirds right from frame 0,
+            // staying cleanly within the per-joint/cumulative angular limits.
             val droopFrac = if (r <= 5) (6 - r) / 6f else 0f
-            val droopCurveX = droopFrac * droopFrac * (48f * density)
-            val droopDropY = droopFrac * droopFrac * (10f * density)
-            val swayKick = droopFrac * (16f * density)
+            val droopCurveX = droopFrac * droopFrac * (44f * density)
+            val droopDropY = droopFrac * droopFrac * (6f * density)
+            val swayKick = droopFrac * (11f * density)
 
             for (c in 0 until meshCols) {
                 val i = indexOf(c, r)
@@ -369,7 +373,7 @@ class FloppyHotDogSimulation(
                 val ry = centerY + lx * sinT + ly * cosT + droopDropY
                 posX[i] = rx
                 posY[i] = ry
-                // Strong initial side-to-side whip so the hanging end is immediately flopping around
+                // Lively initial side-to-side swing on the hanging front end
                 prevX[i] = rx - swayKick
                 prevY[i] = ry
             }
@@ -384,27 +388,30 @@ class FloppyHotDogSimulation(
                 val isCenter = c == centerCol
 
                 if (c + 1 < meshCols) {
-                    springs.add(MeshSpring(i, indexOf(c + 1, r), cellW, SpringKind.HORIZONTAL, isBase, isTip, isCenter))
+                    springs.add(MeshSpring(i, indexOf(c + 1, r), cellW, SpringKind.HORIZONTAL, isBase, isTip, isCenter, false))
                 }
                 if (r + 1 < meshRows) {
                     val vBase = r >= 6
-                    springs.add(MeshSpring(i, indexOf(c, r + 1), cellH, SpringKind.VERTICAL, vBase, isTip, isCenter))
+                    val isHinge = r == 5
+                    springs.add(MeshSpring(i, indexOf(c, r + 1), cellH, SpringKind.VERTICAL, vBase, isTip, isCenter, isHinge))
                 }
                 val diag = hypot(cellW, cellH)
                 if (c + 1 < meshCols && r + 1 < meshRows) {
-                    springs.add(MeshSpring(i, indexOf(c + 1, r + 1), diag, SpringKind.SHEAR, r >= 6, isTip, isCenter))
+                    springs.add(MeshSpring(i, indexOf(c + 1, r + 1), diag, SpringKind.SHEAR, r >= 6, isTip, isCenter, r == 5))
                 }
                 if (c - 1 >= 0 && r + 1 < meshRows) {
-                    springs.add(MeshSpring(i, indexOf(c - 1, r + 1), diag, SpringKind.SHEAR, r >= 6, isTip, isCenter))
+                    springs.add(MeshSpring(i, indexOf(c - 1, r + 1), diag, SpringKind.SHEAR, r >= 6, isTip, isCenter, r == 5))
                 }
                 if (c + 2 < meshCols) {
-                    springs.add(MeshSpring(i, indexOf(c + 2, r), cellW * 2f, SpringKind.BEND_HORIZ, isBase, isTip, isCenter))
+                    springs.add(MeshSpring(i, indexOf(c + 2, r), cellW * 2f, SpringKind.BEND_HORIZ, isBase, isTip, isCenter, false))
                 }
                 if (r + 2 < meshRows) {
-                    springs.add(MeshSpring(i, indexOf(c, r + 2), cellH * 2f, SpringKind.BEND2_VERT, r >= 6, isTip, isCenter))
+                    val isHinge = r <= 5 && (r + 2) >= 6
+                    springs.add(MeshSpring(i, indexOf(c, r + 2), cellH * 2f, SpringKind.BEND2_VERT, r >= 6, isTip, isCenter, isHinge))
                 }
                 if (r + 3 < meshRows) {
-                    springs.add(MeshSpring(i, indexOf(c, r + 3), cellH * 3f, SpringKind.BEND3_VERT, r >= 5, isTip, isCenter))
+                    val isHinge = r <= 5 && (r + 3) >= 6
+                    springs.add(MeshSpring(i, indexOf(c, r + 3), cellH * 3f, SpringKind.BEND3_VERT, r >= 6, isTip, isCenter, isHinge))
                 }
             }
         }
@@ -422,23 +429,27 @@ class FloppyHotDogSimulation(
                 s.isBaseSection -> 0.94f
                 // Keep center spine inextensible while freeing outer edges to stretch/compress on bends
                 s.isCenterCol -> 0.96f
-                s.isTipRow -> 0.02f + 0.80f * r2
-                else -> 0.04f + 0.84f * r2
+                // Base hinge stays flexible even when the upper shaft becomes rigid
+                s.isHingeSpring -> 0.08f + 0.06f * r2
+                s.isTipRow -> 0.06f + 0.62f * r2
+                else -> 0.09f + 0.64f * r2
             }
             SpringKind.SHEAR -> when {
                 s.isBaseSection -> 0.92f
-                s.isTipRow -> 0.02f + 0.78f * r2
-                else -> 0.05f + 0.84f * r2
+                s.isHingeSpring -> 0.10f + 0.06f * r2
+                s.isTipRow -> 0.08f + 0.62f * r2
+                else -> 0.11f + 0.66f * r2
             }
             SpringKind.BEND2_VERT -> when {
                 s.isBaseSection -> 0.78f
-                s.isTipRow -> 0.0f + 0.56f * r2
-                else -> 0.0f + 0.76f * r2
+                s.isHingeSpring -> 0.0f
+                // Keep straight-line bend springs soft so the shaft can hold its firm upward curl
+                else -> 0.0f + 0.10f * r2
             }
             SpringKind.BEND3_VERT -> when {
                 s.isBaseSection -> 0.48f
-                s.isTipRow -> 0.0f + 0.34f * r2
-                else -> 0.0f + 0.50f * r2
+                s.isHingeSpring -> 0.0f
+                else -> 0.0f + 0.06f * r2
             }
         }
     }
@@ -528,6 +539,9 @@ class FloppyHotDogSimulation(
         val centerCol = meshCols / 2
         grabRow = closestRow
         grabTurnFreedom = ((6f - closestRow) / 6f).coerceIn(0f, 1f)
+        val pivotIdx = indexOf(centerCol, meshRows - 2)
+        grabPivotX = posX[pivotIdx]
+        grabPivotY = posY[pivotIdx]
         lastDragDeltaX = 0f
         lastDragDeltaY = 0f
 
@@ -949,26 +963,36 @@ class FloppyHotDogSimulation(
             }
         }
 
-        // Front two-thirds (rows 0..5) experience strong downward gravity so it hangs limp & really
-        // flops side-to-side when pointed down and droops sharply downward when horizontal; as rigidity
-        // nears 1.0, internal stiffness takes over and adds a subtle perpendicular upward curve.
+        // Front two-thirds (rows 0..5) experience downward gravity (never pulling the base itself)
+        // so it hangs limp & flops side-to-side when pointed down and droops sharply when horizontal.
+        // As rigidity reaches 1.0, the upper shaft (rows 0..4) stays firm and slightly curled upward
+        // out of the bun while the base hinge (row 5) retains lively floppy bounce.
         val r2 = rigidity * rigidity
-        val gravityScale = 1f - 0.72f * r2
-        val baseFrontGravity = (if (isDragging) 3600f else 3100f) * density * gravityScale
-        val upwardCurveStrength = ((rigidity - 0.45f) / 0.55f).coerceIn(0f, 1f).let { it * it }
+        val gravityScale = 1f - 0.52f * r2
+        val baseFrontGravity = (if (isDragging) 3000f else 2600f) * density * gravityScale
+        val upwardCurveStrength = ((rigidity - 0.35f) / 0.65f).coerceIn(0f, 1f).let { it * it }
 
         val centerCol = meshCols / 2
 
-        // Orientation turning when grabbing closer to the spurting tip:
-        // smoothly rotate the held front grip and pivot the anchored base (rows 6..8) around row 7.
+        // Orientation turning when grabbing closer to the spurting tip (after a tiny drag deadzone
+        // so simply tapping/holding doesn't suddenly twitch the base):
+        // smoothly rotate the held front grip and pivot the anchored base (rows 6..8) around the
+        // fixed pivot point (only dragging the pivot along when pulled beyond the hot dog's reach).
         // When grabbing the base (grabTurnFreedom == 0), orientation stays strictly locked while the tip flops.
-        if (isDragging && grabTurnFreedom > 0.01f) {
+        if (isDragging && grabTurnFreedom > 0.01f && dragAccumulatedDist > 4f * density) {
             val pivotIdx = indexOf(centerCol, meshRows - 2)
-            val pivotX = posX[pivotIdx]
-            val pivotY = posY[pivotIdx]
+            val maxReach = (meshRows - 2 - grabRow).coerceAtLeast(1) * restCellH * 1.02f
+            val toPtrX = grabPointerPos.x - grabPivotX
+            val toPtrY = grabPointerPos.y - grabPivotY
+            val ptrDist = hypot(toPtrX, toPtrY)
+            if (ptrDist > maxReach && ptrDist > 1f) {
+                val pull = ptrDist - maxReach
+                grabPivotX += (toPtrX / ptrDist) * pull
+                grabPivotY += (toPtrY / ptrDist) * pull
+            }
 
-            var aimX = grabPointerPos.x - pivotX
-            var aimY = grabPointerPos.y - pivotY
+            var aimX = grabPointerPos.x - grabPivotX
+            var aimY = grabPointerPos.y - grabPivotY
             val aimDist = hypot(aimX, aimY)
             if (aimDist > restCellH * 0.9f) {
                 aimX /= aimDist
@@ -986,7 +1010,7 @@ class FloppyHotDogSimulation(
 
             val tf = grabTurnFreedom
             val tf2 = tf * tf
-            val gripTurnAlpha = 1f - exp(-(2.5f * tf + 18.5f * tf2) * dt)
+            val gripTurnAlpha = 1f - exp(-(4f * tf + 28f * tf2) * dt)
             val gripDot = (grabCurrDirX * aimX + grabCurrDirY * aimY).coerceIn(-1f, 1f)
             val gripCross = grabCurrDirX * aimY - grabCurrDirY * aimX
             var gripAngleDelta = kotlin.math.atan2(gripCross, gripDot)
@@ -1006,6 +1030,22 @@ class FloppyHotDogSimulation(
             }
 
             if (tf > 0.15f && aimDist > restCellH * 1.15f) {
+                // Keep row 7 smoothly tethered to the anchored pivot so turning never pushes the base downward
+                val pivotPullX = (grabPivotX - posX[pivotIdx]) * (0.35f * tf2)
+                val pivotPullY = (grabPivotY - posY[pivotIdx]) * (0.35f * tf2)
+                for (r in 6 until meshRows) {
+                    if (grippedRowMask[r]) continue
+                    for (c in 0 until meshCols) {
+                        val idx = indexOf(c, r)
+                        posX[idx] += pivotPullX
+                        posY[idx] += pivotPullY
+                        prevX[idx] += pivotPullX
+                        prevY[idx] += pivotPullY
+                    }
+                }
+
+                val pivotX = posX[pivotIdx]
+                val pivotY = posY[pivotIdx]
                 val baseTopIdx = indexOf(centerCol, 6)
                 val baseBotIdx = indexOf(centerCol, meshRows - 1)
                 var baseDirX = posX[baseTopIdx] - posX[baseBotIdx]
@@ -1017,7 +1057,7 @@ class FloppyHotDogSimulation(
                 val baseDot = (baseDirX * aimX + baseDirY * aimY).coerceIn(-1f, 1f)
                 val baseCross = baseDirX * aimY - baseDirY * aimX
                 val baseAngleDelta = kotlin.math.atan2(baseCross, baseDot)
-                val baseTurnAlpha = 1f - exp(-(15f * tf2) * dt)
+                val baseTurnAlpha = 1f - exp(-(18f * tf2) * dt)
                 val stepBaseAngle = baseAngleDelta * baseTurnAlpha
 
                 if (kotlin.math.abs(stepBaseAngle) > 0.0001f) {
@@ -1053,25 +1093,32 @@ class FloppyHotDogSimulation(
         val upPerpX = spineTx * spineTy
         val upPerpY = -(spineTx * spineTx)
 
+        val maxStepVelocity = 26f * density
         for (r in 0 until meshRows) {
             val isBaseRow = r >= 6
             val isTipRow = r <= 2
+            val isHingeRow = r == 5
             val rowDamping = when {
-                isDragging && isBaseRow && !grippedRowMask[r] -> 0.978f - 0.42f * grabTurnFreedom
-                isDragging && isTipRow -> 0.990f
-                isDragging -> 0.985f
-                isBaseRow -> 0.68f // Parked rigid base stays anchored on the page without sliding down
-                isTipRow -> 0.978f // Extra lively whip & swing on the floppy tip
-                else -> 0.968f     // Hanging/drooping front end really flops around under gravity
+                isDragging && isBaseRow && !grippedRowMask[r] -> 0.960f - 0.42f * grabTurnFreedom
+                isDragging && isHingeRow -> 0.972f
+                isDragging && isTipRow -> 0.972f
+                isDragging -> 0.962f
+                isBaseRow -> 0.55f // Base stays strictly anchored where placed (zero gravity pull)
+                isHingeRow -> 0.964f // Base hinge keeps lively floppy bounce even when shaft is rigid
+                isTipRow -> 0.968f // Lively rubbery whip & swing on the floppy tip
+                else -> 0.955f
             }
-            val droopWeight = if (r <= 5) 0.72f + 0.56f * ((6 - r) / 6f) else 1f
+            val droopWeight = if (r <= 5) 0.75f + 0.50f * ((6 - r) / 6f) else 1f
             val rowGravityY = when {
-                isBaseRow && !isDragging -> 0f
-                isBaseRow -> (220f * (1f - grabTurnFreedom)) * density
+                // Never apply gravity to the rigid base (rows 6..8) — only pull the floppy section
+                isBaseRow -> 0f
+                // When steering/pivoting from near the tip, don't pull the unheld rear down beneath the base
+                isDragging && r > grabRow && grabTurnFreedom > 0.25f -> 0f
+                isDragging && r > grabRow -> baseFrontGravity * droopWeight * (1f - 0.82f * grabTurnFreedom)
                 else -> baseFrontGravity * droopWeight
             }
-            val tipWeight = if (r <= 5) ((6 - r) / 6f).let { it * it } else 0f
-            val curveAccel = upwardCurveStrength * tipWeight * (1550f * density)
+            val tipWeight = if (r <= 4) ((5 - r) / 5f).let { it * it } else 0f
+            val curveAccel = upwardCurveStrength * tipWeight * (2100f * density)
 
             for (c in 0 until meshCols) {
                 val i = indexOf(c, r)
@@ -1081,8 +1128,14 @@ class FloppyHotDogSimulation(
                     prevX[i] = x
                     prevY[i] = y
                 } else {
-                    val vx = (x - prevX[i]) * rowDamping
-                    val vy = (y - prevY[i]) * rowDamping
+                    var vx = (x - prevX[i]) * rowDamping
+                    var vy = (y - prevY[i]) * rowDamping
+                    val speed = hypot(vx, vy)
+                    if (speed > maxStepVelocity) {
+                        val s = maxStepVelocity / speed
+                        vx *= s
+                        vy *= s
+                    }
                     prevX[i] = x
                     prevY[i] = y
                     posX[i] = x + vx + (upPerpX * curveAccel) * dtSq
@@ -1099,21 +1152,21 @@ class FloppyHotDogSimulation(
                 applyRigidGrip(wallPad)
             }
 
-            // Relax spring constraints (held vertices have infinite mass; base acts as a heavy pivot when
-            // dragging near the tip so you swing around the base, and stays anchored when parked)
+            // Relax spring constraints (held vertices and resting base stay fixed so gravity on the
+            // floppy section never pulls the whole hot dog across the page)
             for (s in springs) {
                 val rowA = s.a / meshCols
                 val rowB = s.b / meshCols
                 val wa = when {
                     isDragging && grabWeights[s.a] >= 0.99f -> 0f
-                    !isDragging && rowA >= 6 -> 0.14f
+                    !isDragging && rowA >= 6 -> 0f
                     isDragging && grabTurnFreedom > 0.10f && rowA >= 7 -> 1f - 0.85f * grabTurnFreedom
                     isDragging && grabTurnFreedom > 0.10f && rowA == 6 -> 1f - 0.40f * grabTurnFreedom
                     else -> 1f
                 }
                 val wb = when {
                     isDragging && grabWeights[s.b] >= 0.99f -> 0f
-                    !isDragging && rowB >= 6 -> 0.14f
+                    !isDragging && rowB >= 6 -> 0f
                     isDragging && grabTurnFreedom > 0.10f && rowB >= 7 -> 1f - 0.85f * grabTurnFreedom
                     isDragging && grabTurnFreedom > 0.10f && rowB == 6 -> 1f - 0.40f * grabTurnFreedom
                     else -> 1f
@@ -1155,6 +1208,20 @@ class FloppyHotDogSimulation(
                     if (posY[i] < minY) posY[i] = minY
                     if (posY[i] > maxY) posY[i] = maxY
                 }
+            }
+        }
+
+        // Clamp post-constraint Verlet velocity so hard snaps or walls never inject wrap-inducing energy
+        val maxPostStep = 30f * density
+        for (i in 0 until vertexCount) {
+            if (isDragging && grabWeights[i] >= 0.99f) continue
+            val vx = posX[i] - prevX[i]
+            val vy = posY[i] - prevY[i]
+            val speed = hypot(vx, vy)
+            if (speed > maxPostStep) {
+                val s = maxPostStep / speed
+                prevX[i] = posX[i] - vx * s
+                prevY[i] = posY[i] - vy * s
             }
         }
 
@@ -1231,88 +1298,153 @@ class FloppyHotDogSimulation(
     private fun enforceAntiFoldAndOrientation() {
         val centerCol = meshCols / 2
 
-        // 1. Spine anti-kink: let the floppy front two-thirds bend up to ~84° per joint for a real
-        // limp noodle droop while still preventing hairpin self-folding; keep the base firm at all times.
-        for (r in 1 until meshRows - 1) {
-            val isBaseJoint = r >= 6
-            val isTipJoint = r == 1
-            val minDot = when {
-                isBaseJoint -> 0.78f
-                isTipJoint -> 0.08f + 0.44f * rigidity
-                else -> 0.12f + 0.54f * rigidity
+        // 1. Hard geometric spine angle clamping walking outward from the anchor row.
+        // - When floppy (rigidity == 0): all front joints (r = 1..5) droop freely up to ~105° total.
+        // - When rigid (rigidity == 1): the upper shaft & tip out of the bun (r = 1..4) stay firm with
+        //   a slight upward curl (~28° total when horizontal), while the hinge at the base where the
+        //   floppiness begins (r = 5) stays bouncy and floppy (±22°).
+        val anchorRow = if (isDragging) grabRow.coerceIn(0, meshRows - 1) else (meshRows - 2)
+        val degToRad = (PI.toFloat() / 180f)
+        val r2 = rigidity * rigidity
+        val maxCumulativeRad = (98f - 46f * r2) * degToRad
+
+        fun maxJointFlexRad(jointRow: Int): Float = when {
+            jointRow >= 6 -> 6f * degToRad
+            // Base hinge stays floppy even when the rest of the shaft is fully rigid!
+            jointRow == 5 -> (22f - 2f * r2) * degToRad
+            jointRow == 4 -> (21f - 17f * r2) * degToRad
+            jointRow == 3 -> (21f - 17f * r2) * degToRad
+            jointRow == 2 -> (22f - 18f * r2) * degToRad
+            else -> (22f - 17.5f * r2) * degToRad
+        }
+
+        // Desired slight upward curl angle per joint on the front shaft sticking out of the bun
+        // (max when horizontal, smoothly zero when hanging straight up or down).
+        fun targetCurlRad(jointRow: Int, refX: Float, reverseWalk: Boolean): Float {
+            if (jointRow >= 5 || r2 < 0.02f) return 0f
+            val baseDeg = when (jointRow) {
+                4 -> 4.0f
+                3 -> 6.0f
+                2 -> 8.0f
+                else -> 10.0f
             }
-            val minChord = restCellH * (if (isBaseJoint) 1.86f else (1.42f + 0.36f * rigidity))
-            val maxSag = restCellH * (if (isBaseJoint) 0.32f else (0.70f - 0.28f * rigidity))
-            val sagPull = if (isBaseJoint) 0.36f else (0.20f + 0.14f * rigidity)
+            val horizFactor = kotlin.math.abs(refX).coerceIn(0f, 1f)
+            val upSign = if (reverseWalk) {
+                if (refX >= 0f) 1f else -1f
+            } else {
+                if (refX >= 0f) -1f else 1f
+            }
+            return upSign * horizFactor * (baseDeg * r2) * degToRad
+        }
 
-            val prevFixed = isDragging && grippedRowMask[r - 1]
-            val currFixed = isDragging && grippedRowMask[r]
-            val nextFixed = isDragging && grippedRowMask[r + 1]
+        // Reference base direction pointing from base (row 8) -> front (row 6).
+        // When grabbing near the tip to steer/pivot around the base, align the cumulative
+        // reference with the held direction so the chain stays curve-limited without fighting the turn.
+        val bTop = indexOf(centerCol, 6)
+        val bBot = indexOf(centerCol, meshRows - 1)
+        var baseDirX = posX[bTop] - posX[bBot]
+        var baseDirY = posY[bTop] - posY[bBot]
+        val baseDirLen = hypot(baseDirX, baseDirY).coerceAtLeast(0.001f)
+        baseDirX /= baseDirLen
+        baseDirY /= baseDirLen
 
-            val iPrev = indexOf(centerCol, r - 1)
+        val cumRefX: Float
+        val cumRefY: Float
+        if (isDragging && grabTurnFreedom > 0.15f) {
+            cumRefX = grabCurrDirX
+            cumRefY = grabCurrDirY
+        } else {
+            cumRefX = baseDirX
+            cumRefY = baseDirY
+        }
+
+        // Walk toward the tip (r = anchorRow - 1 down to 0)
+        for (r in (anchorRow - 1) downTo 0) {
+            if (isDragging && grippedRowMask[r]) continue
             val iCurr = indexOf(centerCol, r)
-            val iNext = indexOf(centerCol, r + 1)
+            val iPrev = indexOf(centerCol, r + 1)
 
-            val v1x = posX[iCurr] - posX[iPrev]
-            val v1y = posY[iCurr] - posY[iPrev]
-            val v2x = posX[iNext] - posX[iCurr]
-            val v2y = posY[iNext] - posY[iCurr]
-            val l1 = hypot(v1x, v1y).coerceAtLeast(0.001f)
-            val l2 = hypot(v2x, v2y).coerceAtLeast(0.001f)
-            val dot = (v1x * v2x + v1y * v2y) / (l1 * l2)
+            val segX = posX[iCurr] - posX[iPrev]
+            val segY = posY[iCurr] - posY[iPrev]
+            val segLen = hypot(segX, segY).coerceAtLeast(0.001f)
+            var dirX = segX / segLen
+            var dirY = segY / segLen
 
-            if (dot < minDot) {
-                if (!currFixed) {
-                    val midX = (posX[iPrev] + posX[iNext]) * 0.5f
-                    val midY = (posY[iPrev] + posY[iNext]) * 0.5f
-                    val offX = posX[iCurr] - midX
-                    val offY = posY[iCurr] - midY
-                    val offLen = hypot(offX, offY)
-                    if (offLen > maxSag) {
-                        val targetX = midX + (offX / offLen) * maxSag
-                        val targetY = midY + (offY / offLen) * maxSag
-                        val shiftX = (targetX - posX[iCurr]) * sagPull
-                        val shiftY = (targetY - posY[iCurr]) * sagPull
-                        for (c in 0 until meshCols) {
-                            val idx = indexOf(c, r)
-                            posX[idx] += shiftX
-                            posY[idx] += shiftY
-                        }
-                    }
-                }
+            // Clamp joint bend angle around its target upward curl relative to (r+2 -> r+1)
+            if (r + 2 < meshRows) {
+                val iPrev2 = indexOf(centerCol, r + 2)
+                val rxRaw = posX[iPrev] - posX[iPrev2]
+                val ryRaw = posY[iPrev] - posY[iPrev2]
+                val rLen = hypot(rxRaw, ryRaw).coerceAtLeast(0.001f)
+                val refX = rxRaw / rLen
+                val refY = ryRaw / rLen
+                val targetAngle = targetCurlRad(r + 1, refX, reverseWalk = false)
+                val flex = maxJointFlexRad(r + 1)
+                val clampedLocal = clampVectorAngleRange(refX, refY, dirX, dirY, targetAngle - flex, targetAngle + flex)
+                dirX = clampedLocal.x
+                dirY = clampedLocal.y
+            }
 
-                // Gently separate unheld rows r-1 and r+1 if compressed into a hairpin fold
-                val chordX = posX[iNext] - posX[iPrev]
-                val chordY = posY[iNext] - posY[iPrev]
-                val chordLen = hypot(chordX, chordY)
-                if (chordLen > 0.001f && chordLen < minChord) {
-                    val push = (minChord - chordLen) * 0.28f
-                    val px = (chordX / chordLen) * push
-                    val py = (chordY / chordLen) * push
-                    val wPrev = if (prevFixed) 0f else 1f
-                    val wNext = if (nextFixed) 0f else 1f
-                    val wSum = wPrev + wNext
-                    if (wSum > 0f) {
-                        val fPrev = (wPrev / wSum) * 2f
-                        val fNext = (wNext / wSum) * 2f
-                        for (c in 0 until meshCols) {
-                            if (!prevFixed) {
-                                val idxPrev = indexOf(c, r - 1)
-                                posX[idxPrev] -= px * fPrev
-                                posY[idxPrev] -= py * fPrev
-                            }
-                            if (!nextFixed) {
-                                val idxNext = indexOf(c, r + 1)
-                                posX[idxNext] += px * fNext
-                                posY[idxNext] += py * fNext
-                            }
-                        }
-                    }
-                }
+            // Clamp cumulative bend angle relative to the reference axis so it can NEVER curl into a loop
+            val clampedCum = clampVectorAngle(cumRefX, cumRefY, dirX, dirY, maxCumulativeRad)
+            dirX = clampedCum.x
+            dirY = clampedCum.y
+
+            val targetX = posX[iPrev] + dirX * restCellH
+            val targetY = posY[iPrev] + dirY * restCellH
+            val shiftX = targetX - posX[iCurr]
+            val shiftY = targetY - posY[iCurr]
+            for (c in 0 until meshCols) {
+                val idx = indexOf(c, r)
+                posX[idx] += shiftX
+                posY[idx] += shiftY
+            }
+        }
+
+        // Walk toward the base (r = anchorRow + 1 up to meshRows - 1) when grabbing ahead of the base
+        for (r in (anchorRow + 1) until meshRows) {
+            if (isDragging && grippedRowMask[r]) continue
+            val iCurr = indexOf(centerCol, r)
+            val iPrev = indexOf(centerCol, r - 1)
+
+            val segX = posX[iCurr] - posX[iPrev]
+            val segY = posY[iCurr] - posY[iPrev]
+            val segLen = hypot(segX, segY).coerceAtLeast(0.001f)
+            var dirX = segX / segLen
+            var dirY = segY / segLen
+
+            if (r - 2 >= 0) {
+                val iPrev2 = indexOf(centerCol, r - 2)
+                val rxRaw = posX[iPrev] - posX[iPrev2]
+                val ryRaw = posY[iPrev] - posY[iPrev2]
+                val rLen = hypot(rxRaw, ryRaw).coerceAtLeast(0.001f)
+                val refX = rxRaw / rLen
+                val refY = ryRaw / rLen
+                val targetAngle = targetCurlRad(r - 1, refX, reverseWalk = true)
+                val flex = maxJointFlexRad(r - 1)
+                val clampedLocal = clampVectorAngleRange(refX, refY, dirX, dirY, targetAngle - flex, targetAngle + flex)
+                dirX = clampedLocal.x
+                dirY = clampedLocal.y
+            }
+
+            // Clamp cumulative angle relative to -cumRef (tip -> base)
+            val clampedCum = clampVectorAngle(-cumRefX, -cumRefY, dirX, dirY, maxCumulativeRad)
+            dirX = clampedCum.x
+            dirY = clampedCum.y
+
+            val targetX = posX[iPrev] + dirX * restCellH
+            val targetY = posY[iPrev] + dirY * restCellH
+            val shiftX = targetX - posX[iCurr]
+            val shiftY = targetY - posY[iCurr]
+            for (c in 0 until meshCols) {
+                val idx = indexOf(c, r)
+                posX[idx] += shiftX
+                posY[idx] += shiftY
             }
         }
 
         // 2. Cross-section orientation: keep unheld columns cleanly aligned perpendicular to spine tangent
+        // so the artwork never twists, pinches, or folds across its width.
         for (r in 0 until meshRows) {
             if (isDragging && grippedRowMask[r]) continue
             val rPrev = max(0, r - 1)
@@ -1337,10 +1469,44 @@ class FloppyHotDogSimulation(
                 val colOffset = (c - centerCol) * restCellW
                 val idealX = cx + rightX * colOffset
                 val idealY = cy + rightY * colOffset
-                posX[i] += (idealX - posX[i]) * 0.30f
-                posY[i] += (idealY - posY[i]) * 0.30f
+                posX[i] += (idealX - posX[i]) * 0.72f
+                posY[i] += (idealY - posY[i]) * 0.72f
             }
         }
+    }
+
+    private fun clampVectorAngle(
+        refX: Float,
+        refY: Float,
+        vecX: Float,
+        vecY: Float,
+        maxAngleRad: Float
+    ): Offset = clampVectorAngleRange(refX, refY, vecX, vecY, -maxAngleRad, maxAngleRad)
+
+    private fun clampVectorAngleRange(
+        refX: Float,
+        refY: Float,
+        vecX: Float,
+        vecY: Float,
+        minAngleRad: Float,
+        maxAngleRad: Float
+    ): Offset {
+        val refLen = hypot(refX, refY).coerceAtLeast(0.0001f)
+        val rx = refX / refLen
+        val ry = refY / refLen
+        val vecLen = hypot(vecX, vecY).coerceAtLeast(0.0001f)
+        val vx = vecX / vecLen
+        val vy = vecY / vecLen
+        val dot = (rx * vx + ry * vy).coerceIn(-1f, 1f)
+        val cross = rx * vy - ry * vx
+        val angle = kotlin.math.atan2(cross, dot)
+        if (angle in minAngleRad..maxAngleRad) {
+            return Offset(vx, vy)
+        }
+        val clamped = angle.coerceIn(minAngleRad, maxAngleRad)
+        val c = cos(clamped)
+        val s = sin(clamped)
+        return Offset(rx * c - ry * s, rx * s + ry * c)
     }
 
     private fun syncPackedVertices() {
