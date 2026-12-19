@@ -261,7 +261,8 @@ private data class MeshSpring(
     val restLength: Float,
     val kind: SpringKind,
     val isBaseSection: Boolean,
-    val isTipRow: Boolean
+    val isTipRow: Boolean,
+    val isCenterCol: Boolean = false
 )
 
 /**
@@ -346,23 +347,29 @@ class FloppyHotDogSimulation(
         restCellW = cellW
         restCellH = cellH
 
-        val tiltRad = PI.toFloat() - 0.08f
+        val centerCol = meshCols / 2
+        val tiltRad = PI.toFloat() - 0.14f
         val centerX = startX + dogWidth * 0.5f
         val centerY = startY + dogHeight * 0.5f
         val cosT = cos(tiltRad)
         val sinT = sin(tiltRad)
 
         for (r in 0 until meshRows) {
+            // Visible limp curve on the floppy front two-thirds right from frame 0
+            val droopFrac = if (r <= 5) (6 - r) / 6f else 0f
+            val droopCurveX = droopFrac * droopFrac * (48f * density)
+            val droopDropY = droopFrac * droopFrac * (10f * density)
+            val swayKick = droopFrac * (16f * density)
+
             for (c in 0 until meshCols) {
                 val i = indexOf(c, r)
                 val lx = (startX + c * cellW) - centerX
                 val ly = (startY + r * cellH) - centerY
-                val rx = centerX + lx * cosT - ly * sinT
-                val ry = centerY + lx * sinT + ly * cosT
+                val rx = centerX + lx * cosT - ly * sinT + droopCurveX
+                val ry = centerY + lx * sinT + ly * cosT + droopDropY
                 posX[i] = rx
                 posY[i] = ry
-                // Gentle initial side-to-side sway on the hanging front end
-                val swayKick = if (r <= 5) ((6 - r) / 6f) * 6.5f * density else 0f
+                // Strong initial side-to-side whip so the hanging end is immediately flopping around
                 prevX[i] = rx - swayKick
                 prevY[i] = ry
             }
@@ -374,29 +381,30 @@ class FloppyHotDogSimulation(
                 val i = indexOf(c, r)
                 val isBase = r >= 6
                 val isTip = r <= 1
+                val isCenter = c == centerCol
 
                 if (c + 1 < meshCols) {
-                    springs.add(MeshSpring(i, indexOf(c + 1, r), cellW, SpringKind.HORIZONTAL, isBase, isTip))
+                    springs.add(MeshSpring(i, indexOf(c + 1, r), cellW, SpringKind.HORIZONTAL, isBase, isTip, isCenter))
                 }
                 if (r + 1 < meshRows) {
                     val vBase = r >= 6
-                    springs.add(MeshSpring(i, indexOf(c, r + 1), cellH, SpringKind.VERTICAL, vBase, isTip))
+                    springs.add(MeshSpring(i, indexOf(c, r + 1), cellH, SpringKind.VERTICAL, vBase, isTip, isCenter))
                 }
                 val diag = hypot(cellW, cellH)
                 if (c + 1 < meshCols && r + 1 < meshRows) {
-                    springs.add(MeshSpring(i, indexOf(c + 1, r + 1), diag, SpringKind.SHEAR, r >= 6, isTip))
+                    springs.add(MeshSpring(i, indexOf(c + 1, r + 1), diag, SpringKind.SHEAR, r >= 6, isTip, isCenter))
                 }
                 if (c - 1 >= 0 && r + 1 < meshRows) {
-                    springs.add(MeshSpring(i, indexOf(c - 1, r + 1), diag, SpringKind.SHEAR, r >= 6, isTip))
+                    springs.add(MeshSpring(i, indexOf(c - 1, r + 1), diag, SpringKind.SHEAR, r >= 6, isTip, isCenter))
                 }
                 if (c + 2 < meshCols) {
-                    springs.add(MeshSpring(i, indexOf(c + 2, r), cellW * 2f, SpringKind.BEND_HORIZ, isBase, isTip))
+                    springs.add(MeshSpring(i, indexOf(c + 2, r), cellW * 2f, SpringKind.BEND_HORIZ, isBase, isTip, isCenter))
                 }
                 if (r + 2 < meshRows) {
-                    springs.add(MeshSpring(i, indexOf(c, r + 2), cellH * 2f, SpringKind.BEND2_VERT, r >= 6, isTip))
+                    springs.add(MeshSpring(i, indexOf(c, r + 2), cellH * 2f, SpringKind.BEND2_VERT, r >= 6, isTip, isCenter))
                 }
                 if (r + 3 < meshRows) {
-                    springs.add(MeshSpring(i, indexOf(c, r + 3), cellH * 3f, SpringKind.BEND3_VERT, r >= 5, isTip))
+                    springs.add(MeshSpring(i, indexOf(c, r + 3), cellH * 3f, SpringKind.BEND3_VERT, r >= 5, isTip, isCenter))
                 }
             }
         }
@@ -410,21 +418,27 @@ class FloppyHotDogSimulation(
         return when (s.kind) {
             SpringKind.HORIZONTAL -> 0.96f
             SpringKind.BEND_HORIZ -> 0.72f
-            SpringKind.VERTICAL -> if (s.isBaseSection) 0.94f else (0.86f + 0.08f * r)
+            SpringKind.VERTICAL -> when {
+                s.isBaseSection -> 0.94f
+                // Keep center spine inextensible while freeing outer edges to stretch/compress on bends
+                s.isCenterCol -> 0.96f
+                s.isTipRow -> 0.02f + 0.80f * r2
+                else -> 0.04f + 0.84f * r2
+            }
             SpringKind.SHEAR -> when {
                 s.isBaseSection -> 0.92f
-                s.isTipRow -> 0.44f + 0.36f * r
-                else -> 0.50f + 0.40f * r
+                s.isTipRow -> 0.02f + 0.78f * r2
+                else -> 0.05f + 0.84f * r2
             }
             SpringKind.BEND2_VERT -> when {
                 s.isBaseSection -> 0.78f
-                s.isTipRow -> 0.02f + 0.52f * r2
-                else -> 0.03f + 0.72f * r2
+                s.isTipRow -> 0.0f + 0.56f * r2
+                else -> 0.0f + 0.76f * r2
             }
             SpringKind.BEND3_VERT -> when {
                 s.isBaseSection -> 0.48f
-                s.isTipRow -> 0.01f + 0.32f * r2
-                else -> 0.01f + 0.46f * r2
+                s.isTipRow -> 0.0f + 0.34f * r2
+                else -> 0.0f + 0.50f * r2
             }
         }
     }
@@ -935,12 +949,12 @@ class FloppyHotDogSimulation(
             }
         }
 
-        // Front two-thirds (rows 0..5) experience real downward gravity so it hangs & flops side-to-side
-        // when pointed down and droops downward when horizontal; as rigidity nears 1.0, internal stiffness
-        // takes over and adds a subtle perpendicular upward curve.
+        // Front two-thirds (rows 0..5) experience strong downward gravity so it hangs limp & really
+        // flops side-to-side when pointed down and droops sharply downward when horizontal; as rigidity
+        // nears 1.0, internal stiffness takes over and adds a subtle perpendicular upward curve.
         val r2 = rigidity * rigidity
         val gravityScale = 1f - 0.72f * r2
-        val baseFrontGravity = (if (isDragging) 2350f else 1900f) * density * gravityScale
+        val baseFrontGravity = (if (isDragging) 3600f else 3100f) * density * gravityScale
         val upwardCurveStrength = ((rigidity - 0.45f) / 0.55f).coerceIn(0f, 1f).let { it * it }
 
         val centerCol = meshCols / 2
@@ -1041,16 +1055,20 @@ class FloppyHotDogSimulation(
 
         for (r in 0 until meshRows) {
             val isBaseRow = r >= 6
+            val isTipRow = r <= 2
             val rowDamping = when {
                 isDragging && isBaseRow && !grippedRowMask[r] -> 0.978f - 0.42f * grabTurnFreedom
-                isDragging -> 0.978f
+                isDragging && isTipRow -> 0.990f
+                isDragging -> 0.985f
                 isBaseRow -> 0.68f // Parked rigid base stays anchored on the page without sliding down
-                else -> 0.935f     // Hanging/drooping front end sways smoothly under gravity
+                isTipRow -> 0.978f // Extra lively whip & swing on the floppy tip
+                else -> 0.968f     // Hanging/drooping front end really flops around under gravity
             }
+            val droopWeight = if (r <= 5) 0.72f + 0.56f * ((6 - r) / 6f) else 1f
             val rowGravityY = when {
                 isBaseRow && !isDragging -> 0f
                 isBaseRow -> (220f * (1f - grabTurnFreedom)) * density
-                else -> baseFrontGravity
+                else -> baseFrontGravity * droopWeight
             }
             val tipWeight = if (r <= 5) ((6 - r) / 6f).let { it * it } else 0f
             val curveAccel = upwardCurveStrength * tipWeight * (1550f * density)
@@ -1213,18 +1231,19 @@ class FloppyHotDogSimulation(
     private fun enforceAntiFoldAndOrientation() {
         val centerCol = meshCols / 2
 
-        // 1. Spine anti-kink: allow generous drooping in the floppy front two-thirds while preventing
-        // self-folding; keep the rigid base firm at all times.
+        // 1. Spine anti-kink: let the floppy front two-thirds bend up to ~84° per joint for a real
+        // limp noodle droop while still preventing hairpin self-folding; keep the base firm at all times.
         for (r in 1 until meshRows - 1) {
             val isBaseJoint = r >= 6
             val isTipJoint = r == 1
             val minDot = when {
-                isBaseJoint -> 0.72f
-                isTipJoint -> 0.24f + 0.30f * rigidity
-                else -> 0.28f + 0.40f * rigidity
+                isBaseJoint -> 0.78f
+                isTipJoint -> 0.08f + 0.44f * rigidity
+                else -> 0.12f + 0.54f * rigidity
             }
-            val minChord = restCellH * (if (isBaseJoint) 1.82f else (1.50f + 0.28f * rigidity))
-            val maxSag = restCellH * (if (isBaseJoint) 0.36f else (0.58f - 0.18f * rigidity))
+            val minChord = restCellH * (if (isBaseJoint) 1.86f else (1.42f + 0.36f * rigidity))
+            val maxSag = restCellH * (if (isBaseJoint) 0.32f else (0.70f - 0.28f * rigidity))
+            val sagPull = if (isBaseJoint) 0.36f else (0.20f + 0.14f * rigidity)
 
             val prevFixed = isDragging && grippedRowMask[r - 1]
             val currFixed = isDragging && grippedRowMask[r]
@@ -1252,8 +1271,8 @@ class FloppyHotDogSimulation(
                     if (offLen > maxSag) {
                         val targetX = midX + (offX / offLen) * maxSag
                         val targetY = midY + (offY / offLen) * maxSag
-                        val shiftX = (targetX - posX[iCurr]) * 0.34f
-                        val shiftY = (targetY - posY[iCurr]) * 0.34f
+                        val shiftX = (targetX - posX[iCurr]) * sagPull
+                        val shiftY = (targetY - posY[iCurr]) * sagPull
                         for (c in 0 until meshCols) {
                             val idx = indexOf(c, r)
                             posX[idx] += shiftX

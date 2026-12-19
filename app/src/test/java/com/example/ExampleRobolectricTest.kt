@@ -320,16 +320,18 @@ class ExampleRobolectricTest {
         )
 
         // Starts near the top of the page, floppy (rigidity == 0), with rigid base (row 8) pointed up
-        // and the squirting front tip (row 0) hanging downward below it.
+        // and the squirting front tip (row 0) visibly drooped/curved below it.
         val tipCenterIdx = 2
+        val baseRow7Idx = 7 * sim.meshCols + 2
         val baseCenterIdx = (sim.meshRows - 1) * sim.meshCols + 2
         assertEquals(0f, sim.rigidity, 0.001f)
         assertTrue(sim.posY[baseCenterIdx] < sim.posY[tipCenterIdx])
         assertTrue(sim.posY[baseCenterIdx] < 650f)
+        assertTrue(kotlin.math.abs(sim.posX[tipCenterIdx] - sim.posX[baseCenterIdx]) > 140f)
 
-        // Pushing toward the top border allows the non-squirting base (row 8) slightly off-screen
-        // while keeping the squirting tip & main body inside the screen wall
-        val grabTop = androidx.compose.ui.geometry.Offset(sim.posX[22], sim.posY[22])
+        // Pushing the rigid base toward the top border allows the non-squirting base (row 8) slightly
+        // off-screen while keeping the floppy squirting tip & main body inside the screen wall
+        val grabTop = androidx.compose.ui.geometry.Offset(sim.posX[baseRow7Idx], sim.posY[baseRow7Idx])
         assertTrue(sim.hitTestHotDog(grabTop))
         assertEquals(0, sim.mustardGlobs.size)
         sim.beginDrag(grabTop)
@@ -342,6 +344,30 @@ class ExampleRobolectricTest {
         val baseEndYAtTop = sim.posY[baseCenterIdx]
         assertTrue(tipYAtTop > 0f)
         assertTrue(baseEndYAtTop < 0f)
+
+        // When floppy and swept horizontally around the base, gravity makes the front two-thirds
+        // droop substantially downward below the base pivot
+        val droopSim = com.example.ui.easteregg.FloppyHotDogSimulation(
+            screenWidth = 2200f,
+            screenHeight = 2200f,
+            density = 3f
+        )
+        val pivotX = droopSim.posX[baseRow7Idx]
+        val pivotY = droopSim.posY[baseRow7Idx]
+        val midFrontIdx = 3 * droopSim.meshCols + 2
+        val midStart = androidx.compose.ui.geometry.Offset(droopSim.posX[midFrontIdx], droopSim.posY[midFrontIdx])
+        val arm = kotlin.math.hypot(midStart.x - pivotX, midStart.y - pivotY)
+        droopSim.beginDrag(midStart)
+        for (k in 1..20) {
+            val angle = (kotlin.math.PI * 0.5) * (k.toDouble() / 20.0)
+            val tx = pivotX + (kotlin.math.sin(angle) * arm).toFloat()
+            val ty = pivotY + (kotlin.math.cos(angle) * arm).toFloat()
+            droopSim.updateDrag(androidx.compose.ui.geometry.Offset(tx, ty), 1000L + k * 16L)
+            droopSim.step(0.016f)
+        }
+        repeat(20) { droopSim.step(0.016f) }
+        assertTrue(droopSim.posY[tipCenterIdx] > droopSim.posY[midFrontIdx] + 90f)
+        droopSim.endDrag(1700L)
 
         // Pull down into open center space; initial movement builds rigidity gradually,
         // but must NOT squirt while still floppy
