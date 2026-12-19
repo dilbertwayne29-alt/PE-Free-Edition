@@ -207,4 +207,324 @@ class ExampleRobolectricTest {
             0.001f
         )
     }
+
+    @Test
+    fun testLegacyUnsuffixedPreviewUrlsAndDarkDaySkipping() {
+        assertEquals(EditionDate(2012, 10, 12), EditionDate.DEFAULT_EARLIEST_EDITION)
+
+        // Oct 12..18, 2012 use unsuffixed page JPGs (300x550)
+        assertEquals(
+            "https://s3.us-east-1.amazonaws.com/pages.pressenterpriseonline.com/content/2012/10/12/2012-10-12-0001.jpg",
+            EditionDate(2012, 10, 12).toPageImageUrl(1)
+        )
+        assertEquals(
+            "https://s3.us-east-1.amazonaws.com/pages.pressenterpriseonline.com/content/2012/10/18/2012-10-18-0001.jpg",
+            EditionDate(2012, 10, 18).toPageImageUrl(1)
+        )
+
+        // Oct 19, 2012 onward (including 2012-10-24) strictly use -300W.jpg
+        assertEquals(
+            "https://s3.us-east-1.amazonaws.com/pages.pressenterpriseonline.com/content/2012/10/19/2012-10-19-0001-300W.jpg",
+            EditionDate(2012, 10, 19).toPageImageUrl(1)
+        )
+        assertEquals(
+            "https://s3.us-east-1.amazonaws.com/pages.pressenterpriseonline.com/content/2012/10/24/2012-10-24-0001-300W.jpg",
+            EditionDate(2012, 10, 24).toPageImageUrl(1)
+        )
+
+        // Stepping across confirmed dark day (July 4, 2026) skips cleanly to July 3 / July 5
+        val earliest = EditionDate.DEFAULT_EARLIEST_EDITION
+        val latest = EditionDate(2026, 12, 18)
+        assertEquals(
+            EditionDate(2026, 7, 3),
+            EditionDate.stepSkippingUnavailable(
+                from = EditionDate(2026, 7, 5),
+                delta = -1,
+                earliest = earliest,
+                latest = latest,
+                unavailableDateKeys = EditionDate.CONFIRMED_DARK_DAY_KEYS
+            )
+        )
+        assertEquals(
+            EditionDate(2026, 7, 5),
+            EditionDate.stepSkippingUnavailable(
+                from = EditionDate(2026, 7, 3),
+                delta = 1,
+                earliest = earliest,
+                latest = latest,
+                unavailableDateKeys = EditionDate.CONFIRMED_DARK_DAY_KEYS
+            )
+        )
+        assertEquals(
+            null,
+            EditionDate.stepSkippingUnavailable(
+                from = earliest,
+                delta = -1,
+                earliest = earliest,
+                latest = latest,
+                unavailableDateKeys = EditionDate.CONFIRMED_DARK_DAY_KEYS
+            )
+        )
+    }
+
+    @Test
+    fun testUserSettingsAndPdfFileNameParsing() {
+        val context = ApplicationProvider.getApplicationContext<Context>()
+        val prefs = com.example.data.prefs.AppPreferences(context)
+
+        val initial = prefs.loadSettings()
+        assertEquals(com.example.data.prefs.AppThemeMode.LIGHT, initial.themeMode)
+        assertEquals(
+            com.example.data.prefs.UserSettings.DEFAULT_DOWNLOAD_FOLDER_LABEL,
+            initial.downloadFolderDisplayName
+        )
+        assertTrue(initial.wifiOnlyDownloads)
+        assertTrue(!initial.rememberLastPagePerEdition)
+
+        val dark = prefs.setThemeMode(com.example.data.prefs.AppThemeMode.DARK)
+        assertEquals(com.example.data.prefs.AppThemeMode.DARK, dark.themeMode)
+
+        val wifiOff = prefs.setWifiOnlyDownloads(false)
+        assertTrue(!wifiOff.wifiOnlyDownloads)
+        assertTrue(!prefs.loadSettings().wifiOnlyDownloads)
+
+        val rememberOn = prefs.setRememberLastPagePerEdition(true)
+        assertTrue(rememberOn.rememberLastPagePerEdition)
+        assertTrue(prefs.loadSettings().rememberLastPagePerEdition)
+
+        assertEquals(1, prefs.getSavedPageForEdition("20261218"))
+        prefs.savePageForEdition("20261218", 9)
+        prefs.savePageForEdition("20261217", 4)
+        assertEquals(9, prefs.getSavedPageForEdition("20261218"))
+        assertEquals(4, prefs.getSavedPageForEdition("20261217"))
+        prefs.savePageForEdition("20261218", 0)
+        assertEquals(1, prefs.getSavedPageForEdition("20261218"))
+
+        assertEquals(
+            "Download / Newspapers",
+            com.example.data.prefs.AppPreferences.formatDocumentIdForDisplay("primary:Download/Newspapers")
+        )
+
+        val storage = com.example.data.storage.PdfStorageManager(context)
+        assertEquals("20261218", storage.parseDateKeyFromFileName("PE-20261218.pdf"))
+        assertEquals(null, storage.parseDateKeyFromFileName("notes.pdf"))
+        assertEquals(null, storage.parseDateKeyFromFileName("PE-202612.pdf"))
+    }
+
+    @Test
+    fun testFloppyHotDogPhysicsMustardSquirtAndWipe() {
+        val sim = com.example.ui.easteregg.FloppyHotDogSimulation(
+            screenWidth = 1080f,
+            screenHeight = 2200f,
+            density = 3f
+        )
+
+        // Starts near the top of the page, floppy (rigidity == 0), with rigid base (row 8) pointed up
+        // and the squirting front tip (row 0) hanging downward below it.
+        val tipCenterIdx = 2
+        val baseCenterIdx = (sim.meshRows - 1) * sim.meshCols + 2
+        assertEquals(0f, sim.rigidity, 0.001f)
+        assertTrue(sim.posY[baseCenterIdx] < sim.posY[tipCenterIdx])
+        assertTrue(sim.posY[baseCenterIdx] < 650f)
+
+        // Pushing toward the top border allows the non-squirting base (row 8) slightly off-screen
+        // while keeping the squirting tip & main body inside the screen wall
+        val grabTop = androidx.compose.ui.geometry.Offset(sim.posX[22], sim.posY[22])
+        assertTrue(sim.hitTestHotDog(grabTop))
+        assertEquals(0, sim.mustardGlobs.size)
+        sim.beginDrag(grabTop)
+        for (k in 1..10) {
+            sim.updateDrag(androidx.compose.ui.geometry.Offset(grabTop.x, 40f), 500L + k * 16L)
+            sim.step(0.016f)
+        }
+        sim.endDrag(700L)
+        val tipYAtTop = sim.posY[tipCenterIdx]
+        val baseEndYAtTop = sim.posY[baseCenterIdx]
+        assertTrue(tipYAtTop > 0f)
+        assertTrue(baseEndYAtTop < 0f)
+
+        // Pull down into open center space; initial movement builds rigidity gradually,
+        // but must NOT squirt while still floppy
+        val center = androidx.compose.ui.geometry.Offset(sim.posX[22], sim.posY[22])
+        sim.beginDrag(center)
+        sim.updateDrag(androidx.compose.ui.geometry.Offset(540f, 1100f), 1000L)
+        sim.step(0.016f)
+        sim.updateDrag(androidx.compose.ui.geometry.Offset(540f, 880f), 1100L)
+        sim.step(0.016f)
+        sim.updateDrag(androidx.compose.ui.geometry.Offset(540f, 1120f), 1200L)
+        sim.step(0.016f)
+        sim.endDrag(1300L)
+        assertTrue(sim.rigidity > 0f && sim.rigidity < 0.99f)
+        assertTrue(!sim.isSquirtPulsing)
+        assertEquals(0, sim.mustardGlobs.size)
+
+        // Held grip stays rigid while sustained up-and-down shaking builds full rigidity and triggers squirt
+        val center2 = androidx.compose.ui.geometry.Offset(sim.posX[22], sim.posY[22])
+        val row4SpanBefore = kotlin.math.hypot(sim.posX[24] - sim.posX[20], sim.posY[24] - sim.posY[20])
+        sim.beginDrag(center2)
+        sim.updateDrag(androidx.compose.ui.geometry.Offset(center2.x, center2.y - 260f), 3000L)
+        sim.step(0.016f)
+        val row4SpanDuringDrag = kotlin.math.hypot(sim.posX[24] - sim.posX[20], sim.posY[24] - sim.posY[20])
+        assertEquals(row4SpanBefore, row4SpanDuringDrag, 0.5f)
+
+        var shakeTime = 3080L
+        var shakeStep = 0
+        while (!sim.isSquirtPulsing && shakeStep < 40) {
+            val offsetY = if (shakeStep % 2 == 0) 260f else -260f
+            sim.updateDrag(androidx.compose.ui.geometry.Offset(center2.x, center2.y + offsetY), shakeTime)
+            sim.step(0.016f)
+            shakeTime += 80L
+            shakeStep += 1
+        }
+        sim.endDrag(shakeTime + 40L)
+        assertTrue(sim.rigidity >= 0.99f)
+        assertTrue(sim.isSquirtPulsing)
+
+        // Early in beat 1 (~0.036s, after 0.016s loop step + 0.02s): bulge starts ~1/3 up (row 5) inside steady bun
+        sim.step(0.02f)
+        val row5OuterIdx = 5 * sim.meshCols + 4
+        val row5BulgeDelta = kotlin.math.hypot(
+            sim.dogMeshVerts[row5OuterIdx * 2] - sim.meshVerts[row5OuterIdx * 2],
+            sim.dogMeshVerts[row5OuterIdx * 2 + 1] - sim.meshVerts[row5OuterIdx * 2 + 1]
+        )
+        assertTrue(row5BulgeDelta > 2f)
+
+        // Advance physics frames across all 3 traveling pulses (0.64s total)
+        repeat(35) {
+            sim.step(0.02f)
+        }
+        assertTrue(!sim.isSquirtPulsing)
+        assertEquals(sim.meshVerts[4], sim.dogMeshVerts[4], 0.01f)
+        assertEquals(sim.meshVerts[5], sim.dogMeshVerts[5], 0.01f)
+
+        // Mesh vertices stay finite and spine does not fold back over itself
+        for (i in 0 until sim.vertexCount) {
+            assertTrue(!sim.posX[i].isNaN() && !sim.posY[i].isNaN())
+        }
+        for (r in 1 until sim.meshRows - 1) {
+            val c = sim.meshCols / 2
+            val iPrev = (r - 1) * sim.meshCols + c
+            val iCurr = r * sim.meshCols + c
+            val iNext = (r + 1) * sim.meshCols + c
+            val v1x = sim.posX[iCurr] - sim.posX[iPrev]
+            val v1y = sim.posY[iCurr] - sim.posY[iPrev]
+            val v2x = sim.posX[iNext] - sim.posX[iCurr]
+            val v2y = sim.posY[iNext] - sim.posY[iCurr]
+            assertTrue((v1x * v2x + v1y * v2y) > 0f)
+        }
+
+        // Emitted 3 distinct weakening splat puddles (strong -> medium -> weak) with round droplets
+        assertEquals(3, sim.mustardGlobs.size)
+        assertTrue(sim.mustardGlobs[0].baseRadius > sim.mustardGlobs[1].baseRadius)
+        assertTrue(sim.mustardGlobs[1].baseRadius > sim.mustardGlobs[2].baseRadius)
+        assertTrue(sim.mustardGlobs.all { it.droplets.isNotEmpty() })
+        // Downward-pointing squirt creates a stretched multi-point stain
+        assertTrue(sim.mustardGlobs[0].spinePoints.size >= 3)
+
+        // Swiping across each puddle wipes it away cleanly
+        val snapshot = sim.mustardGlobs.toList()
+        for (glob in snapshot) {
+            repeat(4) {
+                sim.wipeMustardAlong(
+                    androidx.compose.ui.geometry.Offset(glob.x - 120f, glob.y),
+                    androidx.compose.ui.geometry.Offset(glob.x + 120f, glob.y)
+                )
+            }
+        }
+        assertEquals(0, sim.mustardGlobs.size)
+
+        // Repeated purely horizontal moves still eventually trigger a squirt after cooldown once rigid
+        var t = 13000L
+        repeat(8) { stepIdx ->
+            val c = androidx.compose.ui.geometry.Offset(sim.posX[22], sim.posY[22])
+            sim.beginDrag(c)
+            val dx = if (stepIdx % 2 == 0) 420f else -420f
+            sim.updateDrag(androidx.compose.ui.geometry.Offset(c.x + dx, c.y), t)
+            sim.step(0.016f)
+            sim.endDrag(t + 200L)
+            t += 600L
+        }
+        repeat(12) { sim.step(0.02f) }
+        assertTrue(sim.mustardGlobs.isNotEmpty())
+    }
+
+    @Test
+    fun testHotDogBaseGripLocksOrientationWhileTipGripPivotsAroundBase() {
+        // 1. Grabbing at the base locks base orientation rigidly while the tip flops laterally
+        val baseSim = com.example.ui.easteregg.FloppyHotDogSimulation(
+            screenWidth = 1080f,
+            screenHeight = 2200f,
+            density = 3f
+        )
+        val centerCol = baseSim.meshCols / 2
+        val baseRow6Idx = 6 * baseSim.meshCols + centerCol
+        val baseRow7Idx = 7 * baseSim.meshCols + centerCol
+        val baseRow8Idx = 8 * baseSim.meshCols + centerCol
+        val tipIdx = centerCol
+
+        val initBaseDx = baseSim.posX[baseRow6Idx] - baseSim.posX[baseRow8Idx]
+        val initBaseDy = baseSim.posY[baseRow6Idx] - baseSim.posY[baseRow8Idx]
+        val initBaseLen = kotlin.math.hypot(initBaseDx, initBaseDy)
+        val initBaseUx = initBaseDx / initBaseLen
+        val initBaseUy = initBaseDy / initBaseLen
+
+        val baseGrab = androidx.compose.ui.geometry.Offset(baseSim.posX[baseRow7Idx], baseSim.posY[baseRow7Idx])
+        baseSim.beginDrag(baseGrab)
+        for (k in 1..15) {
+            baseSim.updateDrag(
+                androidx.compose.ui.geometry.Offset(baseGrab.x + k * 22f, baseGrab.y + 40f),
+                1000L + k * 16L
+            )
+            baseSim.step(0.016f)
+        }
+        val afterBaseDx = baseSim.posX[baseRow6Idx] - baseSim.posX[baseRow8Idx]
+        val afterBaseDy = baseSim.posY[baseRow6Idx] - baseSim.posY[baseRow8Idx]
+        val afterBaseLen = kotlin.math.hypot(afterBaseDx, afterBaseDy)
+        val baseOrientDot = (initBaseUx * (afterBaseDx / afterBaseLen)) + (initBaseUy * (afterBaseDy / afterBaseLen))
+        // Base orientation stays strictly locked
+        assertTrue(baseOrientDot > 0.995f)
+        // Meanwhile the unheld tip trails/flops behind the moving base
+        assertTrue(kotlin.math.abs(baseSim.posX[tipIdx] - baseSim.posX[baseRow7Idx]) > 45f)
+        baseSim.endDrag(1400L)
+
+        // 2. Grabbing at the spurting tip easily rotates orientation around the anchored base
+        val tipSim = com.example.ui.easteregg.FloppyHotDogSimulation(
+            screenWidth = 2200f,
+            screenHeight = 2200f,
+            density = 3f
+        )
+        val pivotStartX = tipSim.posX[baseRow7Idx]
+        val pivotStartY = tipSim.posY[baseRow7Idx]
+        val tipStart = androidx.compose.ui.geometry.Offset(tipSim.posX[tipIdx], tipSim.posY[tipIdx])
+        val armLen = kotlin.math.hypot(tipStart.x - pivotStartX, tipStart.y - pivotStartY)
+
+        tipSim.beginDrag(tipStart)
+        // Sweep the tip in a 90-degree arc from straight down -> pointing to the right around the base
+        val steps = 25
+        for (k in 1..steps) {
+            val angle = (kotlin.math.PI * 0.5) * (k.toDouble() / steps.toDouble())
+            val targetX = pivotStartX + (kotlin.math.sin(angle) * armLen * 0.90).toFloat()
+            val targetY = pivotStartY + (kotlin.math.cos(angle) * armLen * 0.90).toFloat()
+            tipSim.updateDrag(androidx.compose.ui.geometry.Offset(targetX, targetY), 2000L + k * 16L)
+            tipSim.step(0.016f)
+        }
+        tipSim.endDrag(2600L)
+
+        // Both overall spine and base rotated strongly rightward around the base pivot
+        val finalSpineDx = tipSim.posX[tipIdx] - tipSim.posX[baseRow8Idx]
+        val finalSpineDy = tipSim.posY[tipIdx] - tipSim.posY[baseRow8Idx]
+        val finalSpineLen = kotlin.math.hypot(finalSpineDx, finalSpineDy)
+        val finalSpineUx = finalSpineDx / finalSpineLen
+        assertTrue(finalSpineUx > 0.72f)
+
+        val finalBaseDx = tipSim.posX[baseRow6Idx] - tipSim.posX[baseRow8Idx]
+        val finalBaseDy = tipSim.posY[baseRow6Idx] - tipSim.posY[baseRow8Idx]
+        val finalBaseLen = kotlin.math.hypot(finalBaseDx, finalBaseDy)
+        val finalBaseUx = finalBaseDx / finalBaseLen
+        assertTrue(finalBaseUx > 0.60f)
+
+        // Base pivot stayed close to its original spot compared to how far the tip swept
+        val pivotDrift = kotlin.math.hypot(tipSim.posX[baseRow7Idx] - pivotStartX, tipSim.posY[baseRow7Idx] - pivotStartY)
+        assertTrue(pivotDrift < armLen * 0.35f)
+    }
 }

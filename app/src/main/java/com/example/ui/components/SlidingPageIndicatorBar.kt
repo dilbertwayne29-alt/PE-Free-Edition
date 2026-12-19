@@ -11,6 +11,7 @@ import androidx.compose.animation.core.spring
 import androidx.compose.animation.core.tween
 import androidx.compose.foundation.Canvas
 import androidx.compose.foundation.background
+import androidx.compose.foundation.border
 import androidx.compose.foundation.clickable
 import androidx.compose.foundation.gestures.detectHorizontalDragGestures
 import androidx.compose.foundation.interaction.MutableInteractionSource
@@ -321,6 +322,7 @@ fun SlidingPageIndicatorBar(
                         contentAlignment = Alignment.CenterStart
                     ) {
                         // Animated highlight marker glued to the active page number (moves off-screen if scrolled away)
+                        val darkerOutlineColor = MaterialTheme.colorScheme.onPrimaryContainer
                         Box(
                             modifier = Modifier
                                 .offset {
@@ -331,6 +333,7 @@ fun SlidingPageIndicatorBar(
                                 .size(markerSize)
                                 .clip(CircleShape)
                                 .background(primaryColor)
+                                .border(1.5.dp, darkerOutlineColor, CircleShape)
                                 .testTag("page_highlight_marker")
                         )
 

@@ -50,7 +50,10 @@ data class EditionDate(
 
     fun toPageImageUrl(page: Int): String {
         val pageStr = page.toString().padStart(4, '0')
-        return "https://s3.us-east-1.amazonaws.com/pages.pressenterpriseonline.com/content/$year/$monthPadded/$dayPadded/$year-$monthPadded-$dayPadded-$pageStr-300W.jpg"
+        val usesUnsuffixedLegacyName = !this.isBefore(DEFAULT_EARLIEST_EDITION) &&
+            !this.isAfter(LEGACY_UNSUFFIXED_PREVIEW_END)
+        val suffix = if (usesUnsuffixedLegacyName) "" else "-300W"
+        return "https://s3.us-east-1.amazonaws.com/pages.pressenterpriseonline.com/content/$year/$monthPadded/$dayPadded/$year-$monthPadded-$dayPadded-$pageStr$suffix.jpg"
     }
 
     fun formatNewspaperBanner(): String {
@@ -119,9 +122,25 @@ data class EditionDate(
     }
 
     companion object {
-        // Fallback start of the Press Enterprise digital archive (late November 2012)
-        // refined dynamically against the archive and persisted locally.
-        val DEFAULT_EARLIEST_EDITION = EditionDate(year = 2012, month = 11, day = 20)
+        // Confirmed first edition in the Press Enterprise S3 archive (Oct 12, 2012)
+        val DEFAULT_EARLIEST_EDITION = EditionDate(year = 2012, month = 10, day = 12)
+
+        // First 7 days of the S3 archive store page images without the "-300W" suffix
+        val LEGACY_UNSUFFIXED_PREVIEW_END = EditionDate(year = 2012, month = 10, day = 18)
+
+        // All confirmed non-publishing dark days discovered in the live archive audit (zero before 2025)
+        val CONFIRMED_DARK_DAY_KEYS: Set<String> = setOf(
+            "20250101", // New Year's Day 2025
+            "20250420", // Easter 2025
+            "20250704", // Independence Day 2025
+            "20251225", // Christmas 2025
+            "20260101", // New Year's Day 2026
+            "20260126", // Non-publishing Monday gap
+            "20260405", // Easter 2026
+            "20260525", // Memorial Day 2026
+            "20260704", // Independence Day 2026
+            "20260907"  // Labor Day 2026
+        )
 
         fun today(): EditionDate {
             val cal = Calendar.getInstance()
@@ -135,11 +154,45 @@ data class EditionDate(
 
         /**
          * Highest plausible edition date right now across local & Press Enterprise Eastern Time.
+         * Editions typically drop the evening before starting ~21:00 ET, so from 21:00 ET onward
+         * we include tomorrow's Eastern date as the top release candidate.
          */
         fun latestCandidateDate(): EditionDate {
             val local = today()
-            val eastern = easternToday()
-            return if (eastern > local) eastern else local
+            val easternCal = Calendar.getInstance(TimeZone.getTimeZone("America/New_York"))
+            val easternBase = fromCalendar(easternCal)
+            val easternCandidate = if (easternCal.get(Calendar.HOUR_OF_DAY) >= 21) {
+                easternBase.plusDays(1)
+            } else {
+                easternBase
+            }
+            return if (easternCandidate > local) easternCandidate else local
+        }
+
+        /**
+         * Steps forward (+1) or backward (-1) from [from], skipping any known unavailable dark days
+         * while staying strictly inside [[earliest], [latest]]. Returns null if no valid edition exists
+         * in that direction.
+         */
+        fun stepSkippingUnavailable(
+            from: EditionDate,
+            delta: Int,
+            earliest: EditionDate,
+            latest: EditionDate,
+            unavailableDateKeys: Set<String>
+        ): EditionDate? {
+            if (delta == 0) return from
+            val step = if (delta > 0) 1 else -1
+            var candidate = from.plusDays(step)
+            var hops = 0
+            while (!candidate.isBefore(earliest) && !candidate.isAfter(latest) && hops < 14) {
+                if (candidate.dateKey !in unavailableDateKeys) {
+                    return candidate
+                }
+                candidate = candidate.plusDays(step)
+                hops++
+            }
+            return null
         }
 
         fun fromCalendar(cal: Calendar): EditionDate {
@@ -182,6 +235,7 @@ data class EditionInfo(
     val pageCount: Int,
     val pdfSize: Long,
     val frontPageUrl: String,
+    val hasPdf: Boolean = true,
     val errorMessage: String? = null
 )
 

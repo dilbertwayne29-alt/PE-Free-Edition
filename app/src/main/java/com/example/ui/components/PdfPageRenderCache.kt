@@ -56,6 +56,12 @@ object PdfPageRenderCache {
         return if (hdKey == key) hdBitmap else null
     }
 
+    fun clear() {
+        standardCache.evictAll()
+        hdKey = null
+        hdBitmap = null
+    }
+
     suspend fun getOrRenderStandard(pdfFile: File, pageNumber: Int): Bitmap? {
         if (!pdfFile.exists() || pageNumber < 1) return null
         val key = buildKey(pdfFile, pageNumber)

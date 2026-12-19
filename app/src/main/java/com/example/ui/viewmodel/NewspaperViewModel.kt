@@ -1,11 +1,19 @@
 package com.example.ui.viewmodel
 
 import android.app.Application
+import android.content.Context
+import android.net.ConnectivityManager
+import android.net.NetworkCapabilities
+import android.net.Uri
 import androidx.lifecycle.AndroidViewModel
 import androidx.lifecycle.viewModelScope
 import com.example.data.model.EditionDate
 import com.example.data.model.EditionInfo
+import com.example.data.prefs.AppPreferences
+import com.example.data.prefs.AppThemeMode
+import com.example.data.prefs.UserSettings
 import com.example.data.repository.NewspaperRepository
+import com.example.data.storage.StorageStats
 import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.Job
@@ -44,6 +52,13 @@ sealed interface EditionUiState {
 class NewspaperViewModel(application: Application) : AndroidViewModel(application) {
 
     private val repository = NewspaperRepository(application)
+    private val userPreferences = AppPreferences(application)
+
+    private val _userSettings = MutableStateFlow(userPreferences.loadSettings())
+    val userSettings: StateFlow<UserSettings> = _userSettings.asStateFlow()
+
+    private val _storageStats = MutableStateFlow(repository.getStorageStats())
+    val storageStats: StateFlow<StorageStats> = _storageStats.asStateFlow()
 
     private val _earliestAvailableDate = MutableStateFlow(repository.getSavedEarliestDate())
     val earliestAvailableDate: StateFlow<EditionDate> = _earliestAvailableDate.asStateFlow()
@@ -75,12 +90,21 @@ class NewspaperViewModel(application: Application) : AndroidViewModel(applicatio
     private val _cachedEditionDateKeys = MutableStateFlow(repository.getAllCachedPdfDateKeys())
     val cachedEditionDateKeys: StateFlow<Set<String>> = _cachedEditionDateKeys.asStateFlow()
 
-    // Set of YYYYMMDD keys confirmed to have no published edition (e.g. holidays / archive gaps)
-    private val _unavailableDateKeys = MutableStateFlow<Set<String>>(emptySet())
+    // Set of YYYYMMDD keys confirmed to have no published edition (seeded with verified archive gaps)
+    private val _unavailableDateKeys = MutableStateFlow(EditionDate.CONFIRMED_DARK_DAY_KEYS)
     val unavailableDateKeys: StateFlow<Set<String>> = _unavailableDateKeys.asStateFlow()
+
+    private val _pendingCellularDownloadDate = MutableStateFlow<EditionDate?>(null)
+    val pendingCellularDownloadDate: StateFlow<EditionDate?> = _pendingCellularDownloadDate.asStateFlow()
+
+    private val _isHotDogEasterEggEnabled = MutableStateFlow(false)
+    val isHotDogEasterEggEnabled: StateFlow<Boolean> = _isHotDogEasterEggEnabled.asStateFlow()
 
     private val _toastMessage = MutableSharedFlow<String>(extraBufferCapacity = 4)
     val toastMessage: SharedFlow<String> = _toastMessage.asSharedFlow()
+
+    private var logoTapCount: Int = 0
+    private var lastLogoTapMs: Long = 0L
 
     private var loadJob: Job? = null
     private var prefetchJob: Job? = null
@@ -140,6 +164,108 @@ class NewspaperViewModel(application: Application) : AndroidViewModel(applicatio
         }
     }
 
+    fun setThemeMode(mode: AppThemeMode) {
+        _userSettings.value = userPreferences.setThemeMode(mode)
+    }
+
+    fun setWifiOnlyDownloads(enabled: Boolean) {
+        _userSettings.value = userPreferences.setWifiOnlyDownloads(enabled)
+        if (!enabled) {
+            _pendingCellularDownloadDate.value = null
+        }
+    }
+
+    fun setRememberLastPagePerEdition(enabled: Boolean) {
+        _userSettings.value = userPreferences.setRememberLastPagePerEdition(enabled)
+        if (enabled && _isViewingPaper.value) {
+            userPreferences.savePageForEdition(_currentDate.value.dateKey, _currentPage.value)
+        }
+    }
+
+    fun confirmCellularDownloadOverride() {
+        val date = _pendingCellularDownloadDate.value ?: return
+        _pendingCellularDownloadDate.value = null
+        requestEditionDownload(date, bypassWifiOnlyCheck = true)
+    }
+
+    fun dismissCellularDownloadPrompt() {
+        _pendingCellularDownloadDate.value = null
+    }
+
+    /**
+     * Stealth 7-tap Easter egg trigger on the Press Enterprise star logo in About.
+     * Returns true if this tap just activated the floppy hot dog overlay.
+     */
+    fun onAboutLogoTapped(): Boolean {
+        val now = System.currentTimeMillis()
+        if (now - lastLogoTapMs > 2500L) {
+            logoTapCount = 0
+        }
+        lastLogoTapMs = now
+        logoTapCount += 1
+
+        if (logoTapCount >= 7) {
+            logoTapCount = 0
+            val nextEnabled = !_isHotDogEasterEggEnabled.value
+            _isHotDogEasterEggEnabled.value = nextEnabled
+            if (nextEnabled) {
+                _toastMessage.tryEmit("Ballpark mode unlocked! Good luck reading.")
+            } else {
+                _toastMessage.tryEmit("Hot dog put away.")
+            }
+            return nextEnabled
+        }
+
+        val remaining = 7 - logoTapCount
+        if (remaining in 1..2) {
+            val plural = if (remaining == 1) "tap" else "taps"
+            _toastMessage.tryEmit("$remaining more $plural...")
+        }
+        return false
+    }
+
+    fun setCustomDownloadFolder(treeUri: Uri) {
+        _userSettings.value = userPreferences.setCustomDownloadFolder(treeUri)
+        viewModelScope.launch(Dispatchers.IO) {
+            _cachedEditionDateKeys.value = repository.getAllCachedPdfDateKeys()
+            _storageStats.value = repository.getStorageStats()
+        }
+        _toastMessage.tryEmit("Download folder set to ${_userSettings.value.downloadFolderDisplayName}")
+    }
+
+    fun resetDownloadFolderToDefault() {
+        _userSettings.value = userPreferences.resetDownloadFolderToDefault()
+        viewModelScope.launch(Dispatchers.IO) {
+            _cachedEditionDateKeys.value = repository.getAllCachedPdfDateKeys()
+            _storageStats.value = repository.getStorageStats()
+        }
+        _toastMessage.tryEmit("Download folder reset to ${UserSettings.DEFAULT_DOWNLOAD_FOLDER_LABEL}")
+    }
+
+    fun refreshStorageStats() {
+        viewModelScope.launch(Dispatchers.IO) {
+            _cachedEditionDateKeys.value = repository.getAllCachedPdfDateKeys()
+            _storageStats.value = repository.getStorageStats()
+        }
+    }
+
+    fun clearTemporaryCache() {
+        viewModelScope.launch(Dispatchers.IO) {
+            val updatedStats = repository.clearTemporaryCache()
+            _storageStats.value = updatedStats
+            _cachedEditionDateKeys.value = repository.getAllCachedPdfDateKeys()
+            val currentSuccess = _uiState.value as? EditionUiState.Success
+            if (currentSuccess != null && !_isViewingPaper.value) {
+                _uiState.value = currentSuccess.copy(
+                    cachedPdfFile = repository.getCachedPdf(currentSuccess.edition.date),
+                    prevCachedPdfFile = null,
+                    nextCachedPdfFile = null
+                )
+            }
+            _toastMessage.tryEmit("Temporary cache cleared")
+        }
+    }
+
     /**
      * Checks availability for all in-range days of a calendar month displayed in the date picker
      * so holidays or missing publication days are automatically dimmed and unclickable.
@@ -186,11 +312,11 @@ class NewspaperViewModel(application: Application) : AndroidViewModel(applicatio
                         continue
                     }
 
-                    // Adaptive interval: check every 90s during overnight release hours (midnight-7 AM ET),
-                    // otherwise back off gently to every 10 minutes.
+                    // Adaptive interval: check every 90s during Press Enterprise's actual release window
+                    // (21:00 ET evening before through 03:00 ET), otherwise back off gently to every 10 minutes.
                     val easternHour = Calendar.getInstance(TimeZone.getTimeZone("America/New_York"))
                         .get(Calendar.HOUR_OF_DAY)
-                    val waitMs = if (easternHour in 0..7) 90_000L else 600_000L
+                    val waitMs = if (easternHour >= 21 || easternHour <= 3) 90_000L else 600_000L
                     delay(waitMs)
                 } else {
                     // Today's edition is already released; zero network calls—just re-check clock every 5 min
@@ -224,10 +350,13 @@ class NewspaperViewModel(application: Application) : AndroidViewModel(applicatio
     }
 
     fun walkDay(delta: Int) {
-        val target = _currentDate.value.plusDays(delta)
-        val earliest = _earliestAvailableDate.value
-        val latest = _latestAvailableDate.value
-        if (target.isBefore(earliest) || target.isAfter(latest)) return
+        val target = EditionDate.stepSkippingUnavailable(
+            from = _currentDate.value,
+            delta = delta,
+            earliest = _earliestAvailableDate.value,
+            latest = _latestAvailableDate.value,
+            unavailableDateKeys = _unavailableDateKeys.value
+        ) ?: return
         setDate(target)
     }
 
@@ -242,7 +371,11 @@ class NewspaperViewModel(application: Application) : AndroidViewModel(applicatio
 
     fun selectPage(page: Int) {
         val maxPage = (uiState.value as? EditionUiState.Success)?.edition?.pageCount?.coerceAtLeast(1) ?: 1
-        _currentPage.value = page.coerceIn(1, maxPage)
+        val clamped = page.coerceIn(1, maxPage)
+        _currentPage.value = clamped
+        if (_isViewingPaper.value && _userSettings.value.rememberLastPagePerEdition) {
+            userPreferences.savePageForEdition(_currentDate.value.dateKey, clamped)
+        }
     }
 
     fun nextPage() {
@@ -254,8 +387,37 @@ class NewspaperViewModel(application: Application) : AndroidViewModel(applicatio
     }
 
     fun exitPaperView() {
+        if (_isViewingPaper.value && _userSettings.value.rememberLastPagePerEdition) {
+            userPreferences.savePageForEdition(_currentDate.value.dateKey, _currentPage.value)
+        }
         _isViewingPaper.value = false
         _currentPage.value = 1
+    }
+
+    private fun resolveInitialReadingPage(date: EditionDate, pageCount: Int): Int {
+        val safeMax = pageCount.coerceAtLeast(1)
+        if (!_userSettings.value.rememberLastPagePerEdition) return 1
+        return userPreferences.getSavedPageForEdition(date.dateKey).coerceIn(1, safeMax)
+    }
+
+    private fun shouldPromptForNonWifiDownload(): Boolean {
+        if (!_userSettings.value.wifiOnlyDownloads) return false
+        val connectivityManager = getApplication<Application>()
+            .getSystemService(Context.CONNECTIVITY_SERVICE) as? ConnectivityManager
+            ?: return false
+        val activeNetwork = connectivityManager.activeNetwork ?: return false
+        val capabilities = connectivityManager.getNetworkCapabilities(activeNetwork) ?: return false
+        val isWifiOrEthernet = capabilities.hasTransport(NetworkCapabilities.TRANSPORT_WIFI) ||
+            capabilities.hasTransport(NetworkCapabilities.TRANSPORT_ETHERNET)
+        return !isWifiOrEthernet
+    }
+
+    private fun requestEditionDownload(date: EditionDate, bypassWifiOnlyCheck: Boolean = false) {
+        if (!bypassWifiOnlyCheck && shouldPromptForNonWifiDownload()) {
+            _pendingCellularDownloadDate.value = date
+            return
+        }
+        startEditionDownload(date)
     }
 
     fun loadEdition(date: EditionDate) {
@@ -265,9 +427,14 @@ class NewspaperViewModel(application: Application) : AndroidViewModel(applicatio
         _currentPage.value = 1
 
         // Fast-path: if metadata was already prefetched (or cached locally), show immediately without spinner
+        val earliest = _earliestAvailableDate.value
+        val latest = _latestAvailableDate.value
+        val unavailable = _unavailableDateKeys.value
+        val prevDate = EditionDate.stepSkippingUnavailable(date, -1, earliest, latest, unavailable)
+        val nextDate = EditionDate.stepSkippingUnavailable(date, 1, earliest, latest, unavailable)
         val cachedPdf = repository.getCachedPdf(date)
-        val prevCachedPdf = repository.getCachedPdf(date.plusDays(-1))
-        val nextCachedPdf = repository.getCachedPdf(date.plusDays(1))
+        val prevCachedPdf = prevDate?.let { repository.getCachedPdf(it) }
+        val nextCachedPdf = nextDate?.let { repository.getCachedPdf(it) }
         val cachedInfo = repository.getCachedEditionInfo(date)
         if (cachedInfo != null && (cachedPdf == null || cachedInfo.pageCount > 0)) {
             _uiState.value = if (cachedInfo.isAvailable) {
@@ -294,7 +461,8 @@ class NewspaperViewModel(application: Application) : AndroidViewModel(applicatio
             isAvailable = true,
             pageCount = cachedInfo?.pageCount ?: 0,
             pdfSize = cachedPdf?.length() ?: 0L,
-            frontPageUrl = date.toPageImageUrl(1)
+            frontPageUrl = date.toPageImageUrl(1),
+            hasPdf = cachedInfo?.hasPdf ?: true
         )
         _uiState.value = EditionUiState.Success(
             edition = optimisticInfo,
@@ -308,8 +476,15 @@ class NewspaperViewModel(application: Application) : AndroidViewModel(applicatio
             try {
                 val info = repository.checkEdition(date)
                 val latestCachedPdf = repository.getCachedPdf(date)
-                val latestPrevCachedPdf = repository.getCachedPdf(date.plusDays(-1))
-                val latestNextCachedPdf = repository.getCachedPdf(date.plusDays(1))
+                val curUnavailable = _unavailableDateKeys.value
+                val latestPrevDate = EditionDate.stepSkippingUnavailable(
+                    date, -1, _earliestAvailableDate.value, _latestAvailableDate.value, curUnavailable
+                )
+                val latestNextDate = EditionDate.stepSkippingUnavailable(
+                    date, 1, _earliestAvailableDate.value, _latestAvailableDate.value, curUnavailable
+                )
+                val latestPrevCachedPdf = latestPrevDate?.let { repository.getCachedPdf(it) }
+                val latestNextCachedPdf = latestNextDate?.let { repository.getCachedPdf(it) }
 
                 if (_currentDate.value == date) {
                     if (info.isAvailable) {
@@ -360,7 +535,7 @@ class NewspaperViewModel(application: Application) : AndroidViewModel(applicatio
         val cachedPdf = currentState.cachedPdfFile
         if (cachedPdf != null && cachedPdf.exists()) {
             if (currentState.edition.pageCount > 0) {
-                _currentPage.value = 1
+                _currentPage.value = resolveInitialReadingPage(date, currentState.edition.pageCount)
                 _isViewingPaper.value = true
             } else {
                 viewModelScope.launch(Dispatchers.IO) {
@@ -372,7 +547,7 @@ class NewspaperViewModel(application: Application) : AndroidViewModel(applicatio
                                 edition = latest.edition.copy(pageCount = count)
                             )
                         }
-                        _currentPage.value = 1
+                        _currentPage.value = resolveInitialReadingPage(date, count)
                         _isViewingPaper.value = true
                     }
                 }
@@ -380,7 +555,81 @@ class NewspaperViewModel(application: Application) : AndroidViewModel(applicatio
             return
         }
 
-        startEditionDownload(date)
+        // If the edition is already saved in Downloads/PE Desk or custom SAF folder, restore offline
+        if (_cachedEditionDateKeys.value.contains(key)) {
+            viewModelScope.launch {
+                val restored = repository.getOrRestoreSavedPdf(date)
+                if (restored != null && restored.exists()) {
+                    val count = repository.readPdfPageCount(restored)
+                    if (_currentDate.value == date) {
+                        val latest = _uiState.value as? EditionUiState.Success
+                        if (latest != null && latest.edition.date == date) {
+                            _uiState.value = latest.copy(
+                                edition = latest.edition.copy(
+                                    pageCount = count,
+                                    pdfSize = restored.length(),
+                                    hasPdf = true
+                                ),
+                                cachedPdfFile = restored
+                            )
+                        }
+                        _currentPage.value = resolveInitialReadingPage(date, count)
+                        _isViewingPaper.value = true
+                    }
+                    _storageStats.value = repository.getStorageStats()
+                    return@launch
+                }
+                if (!currentState.edition.hasPdf) {
+                    openImageOnlyOrRecheckPdf(date)
+                } else {
+                    requestEditionDownload(date)
+                }
+            }
+            return
+        }
+
+        if (!currentState.edition.hasPdf) {
+            openImageOnlyOrRecheckPdf(date)
+            return
+        }
+
+        requestEditionDownload(date)
+    }
+
+    /**
+     * Handles editions where S3 had page JPGs without the stitched PDF (e.g. Jan 1, 2023,
+     * or tonight's paper during the ~20 min gap after front JPG upload before PDF upload).
+     */
+    private fun openImageOnlyOrRecheckPdf(date: EditionDate) {
+        viewModelScope.launch {
+            val isRecentReleaseWindow = !date.isBefore(EditionDate.today().plusDays(-1))
+            if (isRecentReleaseWindow) {
+                val refreshed = repository.checkEdition(date, forceRefresh = true)
+                if (refreshed.hasPdf) {
+                    val latest = _uiState.value as? EditionUiState.Success
+                    if (latest != null && latest.edition.date == date) {
+                        _uiState.value = latest.copy(edition = refreshed)
+                    }
+                    requestEditionDownload(date)
+                    return@launch
+                }
+            }
+
+            val pageCount = repository.discoverImagePageCount(date).coerceAtLeast(1)
+            if (_currentDate.value == date) {
+                val latest = _uiState.value as? EditionUiState.Success
+                if (latest != null && latest.edition.date == date) {
+                    _uiState.value = latest.copy(
+                        edition = latest.edition.copy(pageCount = pageCount, hasPdf = false)
+                    )
+                }
+                _currentPage.value = resolveInitialReadingPage(date, pageCount)
+                _isViewingPaper.value = true
+                if (isRecentReleaseWindow) {
+                    _toastMessage.tryEmit("Full PDF still uploading — viewing page previews")
+                }
+            }
+        }
     }
 
     private fun startEditionDownload(date: EditionDate) {
@@ -402,13 +651,19 @@ class NewspaperViewModel(application: Application) : AndroidViewModel(applicatio
                 activeDownloadJobs.remove(key)
                 _downloadProgressByDate.update { it - key }
                 _cachedEditionDateKeys.update { it + key }
+                _storageStats.value = repository.getStorageStats()
+
+                val earliest = _earliestAvailableDate.value
+                val latest = _latestAvailableDate.value
+                val unavailable = _unavailableDateKeys.value
 
                 if (_currentDate.value == date) {
                     val latestState = _uiState.value
                     val updatedInfo = if (latestState is EditionUiState.Success && latestState.edition.date == date) {
                         latestState.edition.copy(
                             pageCount = result.pageCount,
-                            pdfSize = result.pdfFile.length()
+                            pdfSize = result.pdfFile.length(),
+                            hasPdf = true
                         )
                     } else {
                         EditionInfo(
@@ -416,24 +671,29 @@ class NewspaperViewModel(application: Application) : AndroidViewModel(applicatio
                             isAvailable = true,
                             pageCount = result.pageCount,
                             pdfSize = result.pdfFile.length(),
-                            frontPageUrl = date.toPageImageUrl(1)
+                            frontPageUrl = date.toPageImageUrl(1),
+                            hasPdf = true
                         )
                     }
-                    _currentPage.value = 1
+                    val prevDate = EditionDate.stepSkippingUnavailable(date, -1, earliest, latest, unavailable)
+                    val nextDate = EditionDate.stepSkippingUnavailable(date, 1, earliest, latest, unavailable)
+                    _currentPage.value = resolveInitialReadingPage(date, result.pageCount)
                     _uiState.value = EditionUiState.Success(
                         edition = updatedInfo,
                         cachedPdfFile = result.pdfFile,
-                        prevCachedPdfFile = repository.getCachedPdf(date.plusDays(-1)),
-                        nextCachedPdfFile = repository.getCachedPdf(date.plusDays(1))
+                        prevCachedPdfFile = prevDate?.let { repository.getCachedPdf(it) },
+                        nextCachedPdfFile = nextDate?.let { repository.getCachedPdf(it) }
                     )
                     _isViewingPaper.value = true
                 } else {
                     val currentSuccess = _uiState.value as? EditionUiState.Success
                     if (currentSuccess != null) {
                         val activeDate = currentSuccess.edition.date
-                        if (date == activeDate.plusDays(-1)) {
+                        val prevDate = EditionDate.stepSkippingUnavailable(activeDate, -1, earliest, latest, unavailable)
+                        val nextDate = EditionDate.stepSkippingUnavailable(activeDate, 1, earliest, latest, unavailable)
+                        if (date == prevDate) {
                             _uiState.value = currentSuccess.copy(prevCachedPdfFile = result.pdfFile)
-                        } else if (date == activeDate.plusDays(1)) {
+                        } else if (date == nextDate) {
                             _uiState.value = currentSuccess.copy(nextCachedPdfFile = result.pdfFile)
                         }
                     }
@@ -462,26 +722,36 @@ class NewspaperViewModel(application: Application) : AndroidViewModel(applicatio
     }
 
     /**
-     * Automatically caches low-res front-page previews radiating outward (-1, +1, -2, +2, ... ±5 days)
-     * within the known available archive bounds so stepping forward or backward feels instant.
+     * Automatically caches front-page previews radiating outward (-1, +1, -2, +2, ... ±5 editions),
+     * skipping known non-publishing dark days so stepping forward or backward feels instant.
      */
     private fun scheduleAdjacentPrefetch(centerDate: EditionDate) {
         prefetchJob?.cancel()
         prefetchJob = viewModelScope.launch(Dispatchers.IO) {
             val earliest = _earliestAvailableDate.value
             val latest = _latestAvailableDate.value
+            val unavailable = _unavailableDateKeys.value
+            var prevCursor: EditionDate? = centerDate
+            var nextCursor: EditionDate? = centerDate
             for (distance in 1..5) {
-                val prevDate = centerDate.plusDays(-distance)
-                val nextDate = centerDate.plusDays(distance)
+                prevCursor = prevCursor?.let {
+                    EditionDate.stepSkippingUnavailable(it, -1, earliest, latest, unavailable)
+                }
+                nextCursor = nextCursor?.let {
+                    EditionDate.stepSkippingUnavailable(it, 1, earliest, latest, unavailable)
+                }
+                val prevTarget = prevCursor
+                val nextTarget = nextCursor
+                if (prevTarget == null && nextTarget == null) break
                 coroutineScope {
-                    if (!prevDate.isBefore(earliest)) {
+                    if (prevTarget != null) {
                         launch {
-                            repository.prefetchEditionPreview(prevDate, earliest, latest)
+                            repository.prefetchEditionPreview(prevTarget, earliest, latest)
                         }
                     }
-                    if (!nextDate.isAfter(latest)) {
+                    if (nextTarget != null) {
                         launch {
-                            repository.prefetchEditionPreview(nextDate, earliest, latest)
+                            repository.prefetchEditionPreview(nextTarget, earliest, latest)
                         }
                     }
                 }

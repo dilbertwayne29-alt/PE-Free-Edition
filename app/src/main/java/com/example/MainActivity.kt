@@ -1,14 +1,18 @@
 package com.example
 
+import android.content.Intent
 import android.graphics.Color as AndroidColor
 import android.os.Bundle
 import android.widget.Toast
 import androidx.activity.ComponentActivity
 import androidx.activity.SystemBarStyle
 import androidx.activity.compose.BackHandler
+import androidx.activity.compose.rememberLauncherForActivityResult
 import androidx.activity.compose.setContent
 import androidx.activity.enableEdgeToEdge
+import androidx.activity.result.contract.ActivityResultContracts
 import androidx.activity.viewModels
+import androidx.compose.foundation.BorderStroke
 import androidx.compose.foundation.background
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
@@ -23,13 +27,17 @@ import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.filled.ErrorOutline
+import androidx.compose.material.icons.outlined.WifiOff
+import androidx.compose.material3.AlertDialog
 import androidx.compose.material3.Button
+import androidx.compose.material3.ButtonDefaults
 import androidx.compose.material3.CircularProgressIndicator
 import androidx.compose.material3.Icon
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.OutlinedButton
 import androidx.compose.material3.Surface
 import androidx.compose.material3.Text
+import androidx.compose.material3.TextButton
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.DisposableEffect
 import androidx.compose.runtime.LaunchedEffect
@@ -49,10 +57,18 @@ import androidx.lifecycle.Lifecycle
 import androidx.lifecycle.LifecycleEventObserver
 import androidx.lifecycle.compose.LocalLifecycleOwner
 import androidx.lifecycle.compose.collectAsStateWithLifecycle
+import com.example.data.model.EditionDate
 import com.example.ui.components.DatePickerModal
 import com.example.ui.components.NewspaperReaderView
 import com.example.ui.components.PressEnterpriseHeader
+import com.example.ui.components.SettingsScreen
+import com.example.ui.easteregg.FloppyHotDogHost
+import com.example.ui.theme.LocalIsDarkTheme
 import com.example.ui.theme.MyApplicationTheme
+import com.example.ui.theme.NewsprintCream
+import com.example.ui.theme.PlayfairFontFamily
+import com.example.ui.theme.PlusJakartaFontFamily
+import com.example.ui.theme.isThemeModeDark
 import com.example.ui.viewmodel.EditionUiState
 import com.example.ui.viewmodel.NewspaperViewModel
 
@@ -74,7 +90,26 @@ class MainActivity : ComponentActivity() {
         )
 
         setContent {
-            MyApplicationTheme {
+            val userSettings by viewModel.userSettings.collectAsStateWithLifecycle()
+            val isDarkTheme = isThemeModeDark(userSettings.themeMode)
+
+            DisposableEffect(isDarkTheme) {
+                enableEdgeToEdge(
+                    statusBarStyle = if (isDarkTheme) {
+                        SystemBarStyle.dark(AndroidColor.TRANSPARENT)
+                    } else {
+                        SystemBarStyle.light(AndroidColor.TRANSPARENT, AndroidColor.TRANSPARENT)
+                    },
+                    navigationBarStyle = if (isDarkTheme) {
+                        SystemBarStyle.dark(AndroidColor.TRANSPARENT)
+                    } else {
+                        SystemBarStyle.light(AndroidColor.TRANSPARENT, AndroidColor.TRANSPARENT)
+                    }
+                )
+                onDispose { }
+            }
+
+            MyApplicationTheme(darkTheme = isDarkTheme) {
                 PEDeskApp(viewModel = viewModel)
             }
         }
@@ -92,13 +127,51 @@ fun PEDeskApp(viewModel: NewspaperViewModel) {
     val downloadProgressByDate by viewModel.downloadProgressByDate.collectAsStateWithLifecycle()
     val cachedEditionDateKeys by viewModel.cachedEditionDateKeys.collectAsStateWithLifecycle()
     val unavailableDateKeys by viewModel.unavailableDateKeys.collectAsStateWithLifecycle()
+    val userSettings by viewModel.userSettings.collectAsStateWithLifecycle()
+    val storageStats by viewModel.storageStats.collectAsStateWithLifecycle()
+    val pendingCellularDownloadDate by viewModel.pendingCellularDownloadDate.collectAsStateWithLifecycle()
+    val isHotDogEasterEggEnabled by viewModel.isHotDogEasterEggEnabled.collectAsStateWithLifecycle()
 
     var showDatePicker by remember { mutableStateOf(false) }
+    var showSettings by remember { mutableStateOf(false) }
     val context = LocalContext.current
     val lifecycleOwner = LocalLifecycleOwner.current
 
-    val canGoPrevDay = currentDate.isAfter(earliestAvailableDate)
-    val canGoNextDay = currentDate.isBefore(latestAvailableDate)
+    val folderPickerLauncher = rememberLauncherForActivityResult(
+        contract = ActivityResultContracts.OpenDocumentTree()
+    ) { treeUri ->
+        if (treeUri != null) {
+            try {
+                val flags = Intent.FLAG_GRANT_READ_URI_PERMISSION or
+                    Intent.FLAG_GRANT_WRITE_URI_PERMISSION
+                context.contentResolver.takePersistableUriPermission(treeUri, flags)
+            } catch (_: SecurityException) {
+                // Proceed even if provider did not grant persistable flags
+            }
+            viewModel.setCustomDownloadFolder(treeUri)
+        }
+    }
+
+    val prevAvailableDate = remember(currentDate, earliestAvailableDate, latestAvailableDate, unavailableDateKeys) {
+        EditionDate.stepSkippingUnavailable(
+            from = currentDate,
+            delta = -1,
+            earliest = earliestAvailableDate,
+            latest = latestAvailableDate,
+            unavailableDateKeys = unavailableDateKeys
+        )
+    }
+    val nextAvailableDate = remember(currentDate, earliestAvailableDate, latestAvailableDate, unavailableDateKeys) {
+        EditionDate.stepSkippingUnavailable(
+            from = currentDate,
+            delta = 1,
+            earliest = earliestAvailableDate,
+            latest = latestAvailableDate,
+            unavailableDateKeys = unavailableDateKeys
+        )
+    }
+    val canGoPrevDay = prevAvailableDate != null
+    val canGoNextDay = nextAvailableDate != null
 
     // Pause release polling in background and refresh seamlessly on resume
     DisposableEffect(lifecycleOwner) {
@@ -121,9 +194,79 @@ fun PEDeskApp(viewModel: NewspaperViewModel) {
         }
     }
 
-    // Pressing system Back while viewing pages returns cleanly to front-page browse mode
-    BackHandler(enabled = isViewingPaper) {
+    // Pressing system Back closes Settings first, or exits reading mode back to front-page browse mode
+    BackHandler(enabled = showSettings) {
+        showSettings = false
+    }
+    BackHandler(enabled = !showSettings && isViewingPaper) {
         viewModel.exitPaperView()
+    }
+
+    if (showSettings) {
+        SettingsScreen(
+            settings = userSettings,
+            storageStats = storageStats,
+            onSelectThemeMode = { mode -> viewModel.setThemeMode(mode) },
+            onToggleWifiOnlyDownloads = { enabled -> viewModel.setWifiOnlyDownloads(enabled) },
+            onToggleRememberLastPage = { enabled -> viewModel.setRememberLastPagePerEdition(enabled) },
+            onPickDownloadFolder = { folderPickerLauncher.launch(null) },
+            onResetDownloadFolder = { viewModel.resetDownloadFolderToDefault() },
+            onClearTemporaryCache = { viewModel.clearTemporaryCache() },
+            onLogoTap = {
+                if (viewModel.onAboutLogoTapped()) {
+                    showSettings = false
+                }
+            },
+            onBack = { showSettings = false }
+        )
+        return
+    }
+
+    val cellularPromptDate = pendingCellularDownloadDate
+    if (cellularPromptDate != null) {
+        val dialogAccent = if (LocalIsDarkTheme.current) NewsprintCream else MaterialTheme.colorScheme.primary
+        AlertDialog(
+            onDismissRequest = { viewModel.dismissCellularDownloadPrompt() },
+            icon = {
+                Icon(
+                    imageVector = Icons.Outlined.WifiOff,
+                    contentDescription = null,
+                    tint = dialogAccent
+                )
+            },
+            title = {
+                Text(
+                    text = "Wi-Fi only downloads is on",
+                    fontFamily = PlayfairFontFamily,
+                    fontWeight = FontWeight.Bold
+                )
+            },
+            text = {
+                Text(
+                    text = "You're currently on mobile data. Full ${cellularPromptDate.formatCompactDisplay()} editions are typically 15–25 MB. Download this edition anyway?",
+                    fontFamily = PlusJakartaFontFamily,
+                    fontSize = 14.sp
+                )
+            },
+            confirmButton = {
+                Button(
+                    onClick = { viewModel.confirmCellularDownloadOverride() },
+                    border = BorderStroke(1.5.dp, MaterialTheme.colorScheme.onPrimaryContainer),
+                    modifier = Modifier.testTag("cellular_override_confirm_btn")
+                ) {
+                    Text("Download Anyway")
+                }
+            },
+            dismissButton = {
+                TextButton(
+                    onClick = { viewModel.dismissCellularDownloadPrompt() },
+                    colors = ButtonDefaults.textButtonColors(contentColor = dialogAccent),
+                    modifier = Modifier.testTag("cellular_override_cancel_btn")
+                ) {
+                    Text("Cancel")
+                }
+            }
+        )
     }
 
     if (showDatePicker) {
@@ -143,14 +286,18 @@ fun PEDeskApp(viewModel: NewspaperViewModel) {
         )
     }
 
-    Box(
-        modifier = Modifier
-            .fillMaxSize()
-            .background(MaterialTheme.colorScheme.background)
-            .testTag("pe_desk_main_scaffold")
+    FloppyHotDogHost(
+        enabled = isHotDogEasterEggEnabled,
+        modifier = Modifier.fillMaxSize()
     ) {
+        Box(
+            modifier = Modifier
+                .fillMaxSize()
+                .background(MaterialTheme.colorScheme.background)
+                .testTag("pe_desk_main_scaffold")
+        ) {
         Column(modifier = Modifier.fillMaxSize()) {
-            // Top header: Browse mode shows Prev/Next; Reading mode shows Back (exit) and dimmed untappable Next
+            // Top header: Centered masthead + upper-right Settings gear, and Prev/Back | Date | Next row
             PressEnterpriseHeader(
                 currentDate = currentDate,
                 isViewingPaper = isViewingPaper,
@@ -162,6 +309,10 @@ fun PEDeskApp(viewModel: NewspaperViewModel) {
                 onOpenDatePicker = {
                     viewModel.refreshLatestAvailability()
                     showDatePicker = true
+                },
+                onOpenSettings = {
+                    viewModel.refreshStorageStats()
+                    showSettings = true
                 }
             )
 
@@ -238,9 +389,14 @@ fun PEDeskApp(viewModel: NewspaperViewModel) {
                                     )
                                     Spacer(modifier = Modifier.height(16.dp))
                                     Row(horizontalArrangement = Arrangement.spacedBy(10.dp)) {
+                                        val actionBorder = BorderStroke(
+                                            1.5.dp,
+                                            MaterialTheme.colorScheme.onPrimaryContainer
+                                        )
                                         if (canGoPrevDay) {
                                             Button(
                                                 onClick = { viewModel.walkDay(-1) },
+                                                border = actionBorder,
                                                 modifier = Modifier.testTag("error_prev_day_btn")
                                             ) {
                                                 Text("Previous Day")
@@ -248,6 +404,7 @@ fun PEDeskApp(viewModel: NewspaperViewModel) {
                                         }
                                         OutlinedButton(
                                             onClick = { viewModel.goToLatestAvailable() },
+                                            border = actionBorder,
                                             modifier = Modifier.testTag("error_today_btn")
                                         ) {
                                             Text("Latest Edition")
@@ -260,11 +417,16 @@ fun PEDeskApp(viewModel: NewspaperViewModel) {
 
                     is EditionUiState.Success -> {
                         val activeDownloadProgress = downloadProgressByDate[state.edition.date.dateKey]
+                        val isEditionSaved = state.cachedPdfFile != null ||
+                            cachedEditionDateKeys.contains(state.edition.date.dateKey)
                         NewspaperReaderView(
                             edition = state.edition,
                             cachedPdfFile = state.cachedPdfFile,
+                            isEditionSaved = isEditionSaved,
                             prevCachedPdfFile = state.prevCachedPdfFile,
                             nextCachedPdfFile = state.nextCachedPdfFile,
+                            prevAvailableDate = prevAvailableDate,
+                            nextAvailableDate = nextAvailableDate,
                             isViewingPaper = isViewingPaper,
                             currentPage = currentPage,
                             canGoPrevDay = canGoPrevDay,
@@ -281,6 +443,7 @@ fun PEDeskApp(viewModel: NewspaperViewModel) {
                     }
                 }
             }
+        }
         }
     }
 }

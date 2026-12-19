@@ -1,0 +1,1416 @@
+{
+  "generated_at_et": "2026-12-18T03:30:09.181737-05:00",
+  "phase1": {
+    "generated_at_utc": "2026-12-18T08:28:17.784827+00:00",
+    "recent_probes": [
+      {
+        "date": "2026-12-18",
+        "pdf_status": 200,
+        "jpg_status": 200
+      },
+      {
+        "date": "2026-12-17",
+        "pdf_status": 200,
+        "jpg_status": 200
+      },
+      {
+        "date": "2026-12-16",
+        "pdf_status": 200,
+        "jpg_status": 200
+      },
+      {
+        "date": "2026-12-15",
+        "pdf_status": 200,
+        "jpg_status": 200
+      },
+      {
+        "date": "2026-12-14",
+        "pdf_status": 200,
+        "jpg_status": 200
+      },
+      {
+        "date": "2026-12-13",
+        "pdf_status": 200,
+        "jpg_status": 200
+      },
+      {
+        "date": "2026-12-12",
+        "pdf_status": 200,
+        "jpg_status": 200
+      },
+      {
+        "date": "2026-12-11",
+        "pdf_status": 200,
+        "jpg_status": 200
+      },
+      {
+        "date": "2026-12-10",
+        "pdf_status": 200,
+        "jpg_status": 200
+      },
+      {
+        "date": "2026-12-09",
+        "pdf_status": 200,
+        "jpg_status": 200
+      },
+      {
+        "date": "2026-12-08",
+        "pdf_status": 200,
+        "jpg_status": 200
+      },
+      {
+        "date": "2026-12-07",
+        "pdf_status": 200,
+        "jpg_status": 200
+      },
+      {
+        "date": "2026-12-06",
+        "pdf_status": 200,
+        "jpg_status": 200
+      },
+      {
+        "date": "2026-12-05",
+        "pdf_status": 200,
+        "jpg_status": 200
+      },
+      {
+        "date": "2026-12-04",
+        "pdf_status": 200,
+        "jpg_status": 200
+      }
+    ],
+    "baseline_auth_and_hosts": {
+      "sample_date": "2026-12-18",
+      "pdf_with_referer": {
+        "url": "https://s3.amazonaws.com/pages.pressenterpriseonline.com/content/2026/12/18/PE-CompleteEdition-20261218.pdf",
+        "status": 200,
+        "error": null,
+        "location": null,
+        "content_type": "application/pdf",
+        "content_length": 19358212,
+        "etag": "60d0ad0e24db10c5cc4e6fefa9510fca-3",
+        "last_modified": "Fri, 18 Dec 2026 03:46:55 GMT",
+        "headers": {
+          "x-amz-id-2": "8nvyPoTWRN+DwWRM3HWF88ScnX+wf42IRuRRu6Ez2b2g15KomI989m413p12qBkQiSx5nd58Flz3asykXE68GOcj3y9f/pRJ",
+          "x-amz-request-id": "WZN6VJX3TWE4NXEE",
+          "Server": "AmazonS3",
+          "x-amz-server-side-encryption": "AES256",
+          "x-amz-version-id": "SBHhVV4Zw9jD1AmxB0ylWcCjftf5Spek",
+          "Accept-Ranges": "bytes"
+        }
+      },
+      "jpg_with_referer": {
+        "url": "https://s3.us-east-1.amazonaws.com/pages.pressenterpriseonline.com/content/2026/12/18/2026-12-18-0001-300W.jpg",
+        "status": 200,
+        "error": null,
+        "location": null,
+        "content_type": "image/jpeg",
+        "content_length": 91777,
+        "etag": "4c2b93925a6e896375f119308f2517f9",
+        "last_modified": "Fri, 18 Dec 2026 03:27:52 GMT",
+        "headers": {
+          "x-amz-id-2": "nqH2veGuPFSfI7k5VzTjLhsparEeG4Kkh+4twNhixyA8ARIHoUM45mSCkOlDn1YN1/m/2E4RlfEpaw6jQnvSwHh3QYj+te42",
+          "x-amz-request-id": "WZND3PWNGRXHS4MZ",
+          "Server": "AmazonS3",
+          "x-amz-server-side-encryption": "AES256",
+          "x-amz-version-id": "jRiVFmJoVzXGunYG_8MtRhX4WqIV.Lwm",
+          "Accept-Ranges": "bytes"
+        }
+      },
+      "pdf_no_referer": {
+        "url": "https://s3.amazonaws.com/pages.pressenterpriseonline.com/content/2026/12/18/PE-CompleteEdition-20261218.pdf",
+        "status": 403,
+        "error": null,
+        "location": null,
+        "content_type": "application/xml",
+        "content_length": null,
+        "etag": null,
+        "last_modified": null,
+        "headers": {
+          "x-amz-request-id": "WZN1AF6HYV8J5KB5",
+          "x-amz-id-2": "X+9JKIdVUZe+otE4mNC++BuZ5b4G2sgOyhh0+UsJxkRae2n3ZT/gA3jx49gk5Esd6r7kWWU950p9b1y3YI3zBsHEf/hR7M8G",
+          "Server": "AmazonS3"
+        },
+        "xml_error": {
+          "code": "AccessDenied",
+          "message": "Access Denied",
+          "requestid": "WZN1AF6HYV8J5KB5"
+        },
+        "body_snippet": "<?xml version=\"1.0\" encoding=\"UTF-8\"?>\n<Error><Code>AccessDenied</Code><Message>Access Denied</Message><RequestId>WZN1AF6HYV8J5KB5</RequestId><HostId>X+9JKIdVUZe+otE4mNC++BuZ5b4G2sgOyhh0+UsJxkRae2n3ZT/gA3jx49gk5Esd6r7kWWU950p9b1y3YI3zBsHEf/hR7M8G</HostId></Error>"
+      },
+      "jpg_no_referer": {
+        "url": "https://s3.us-east-1.amazonaws.com/pages.pressenterpriseonline.com/content/2026/12/18/2026-12-18-0001-300W.jpg",
+        "status": 403,
+        "error": null,
+        "location": null,
+        "content_type": "application/xml",
+        "content_length": null,
+        "etag": null,
+        "last_modified": null,
+        "headers": {
+          "x-amz-request-id": "WZNEGS5WP9R6VC13",
+          "x-amz-id-2": "dtPPupWufWO9V/JFXDKJ6p08orfqt1UEhjxwzXFWN+ZXBNYlrHYZSQCPn4EgI/uaIN1jcNl81iWQLB/xZWf7jOHlxYo8jKDT",
+          "Server": "AmazonS3"
+        },
+        "xml_error": {
+          "code": "AccessDenied",
+          "message": "Access Denied",
+          "requestid": "WZNEGS5WP9R6VC13"
+        },
+        "body_snippet": "<?xml version=\"1.0\" encoding=\"UTF-8\"?>\n<Error><Code>AccessDenied</Code><Message>Access Denied</Message><RequestId>WZNEGS5WP9R6VC13</RequestId><HostId>dtPPupWufWO9V/JFXDKJ6p08orfqt1UEhjxwzXFWN+ZXBNYlrHYZSQCPn4EgI/uaIN1jcNl81iWQLB/xZWf7jOHlxYo8jKDT</HostId></Error>"
+      },
+      "nonexistent_key_with_referer": {
+        "url": "https://s3.us-east-1.amazonaws.com/pages.pressenterpriseonline.com/content/2099/01/01/nonexistent-audit-probe.jpg",
+        "status": 403,
+        "error": null,
+        "location": null,
+        "content_type": "application/xml",
+        "content_length": null,
+        "etag": null,
+        "last_modified": null,
+        "headers": {
+          "x-amz-request-id": "WZN4SA84H0J8P6TH",
+          "x-amz-id-2": "w20wqVNdTiUCcrurhcppsdop7Hc0V3GGkSOaXrrpzfQoNb4jONqrXUYIbK6U7nktwG8Hxi71afHfN5YrPSzPy5g6sqD9pUv0",
+          "Server": "AmazonS3"
+        },
+        "xml_error": {
+          "code": "AccessDenied",
+          "message": "Access Denied",
+          "requestid": "WZN4SA84H0J8P6TH"
+        },
+        "body_snippet": "<?xml version=\"1.0\" encoding=\"UTF-8\"?>\n<Error><Code>AccessDenied</Code><Message>Access Denied</Message><RequestId>WZN4SA84H0J8P6TH</RequestId><HostId>w20wqVNdTiUCcrurhcppsdop7Hc0V3GGkSOaXrrpzfQoNb4jONqrXUYIbK6U7nktwG8Hxi71afHfN5YrPSzPy5g6sqD9pUv0</HostId></Error>"
+      },
+      "host_variants": {
+        "pdf_via_us_east_1": {
+          "url": "https://s3.us-east-1.amazonaws.com/pages.pressenterpriseonline.com/content/2026/12/18/PE-CompleteEdition-20261218.pdf",
+          "status": 200,
+          "error": null,
+          "location": null,
+          "content_type": "application/pdf",
+          "content_length": 19358212,
+          "etag": "60d0ad0e24db10c5cc4e6fefa9510fca-3",
+          "last_modified": "Fri, 18 Dec 2026 03:46:55 GMT",
+          "headers": {
+            "x-amz-id-2": "sevkX+y6CB54P+CJKp862qYtTpc1nfKuYZy1/uIdjhnEYai96o+YUB0SrM4ceOK3OiQzQQ/m0pGrM3wfqlbrwNODVdzeN+Kw",
+            "x-amz-request-id": "WZNEGX0507Y9DH7X",
+            "Server": "AmazonS3",
+            "x-amz-server-side-encryption": "AES256",
+            "x-amz-version-id": "SBHhVV4Zw9jD1AmxB0ylWcCjftf5Spek",
+            "Accept-Ranges": "bytes"
+          }
+        },
+        "jpg_via_global_s3": {
+          "url": "https://s3.amazonaws.com/pages.pressenterpriseonline.com/content/2026/12/18/2026-12-18-0001-300W.jpg",
+          "status": 200,
+          "error": null,
+          "location": null,
+          "content_type": "image/jpeg",
+          "content_length": 91777,
+          "etag": "4c2b93925a6e896375f119308f2517f9",
+          "last_modified": "Fri, 18 Dec 2026 03:27:52 GMT",
+          "headers": {
+            "x-amz-id-2": "HG8FaTR815uiJNNwwyh43PcgWmre+wMGui3zepkImJ5aZw8Uc1PMFdSrTkiQumDA+Od9iBrbryOaBopbTju9a4PBcwkOlaiN",
+            "x-amz-request-id": "WZN8GTWZ1WG4CTR7",
+            "Server": "AmazonS3",
+            "x-amz-server-side-encryption": "AES256",
+            "x-amz-version-id": "jRiVFmJoVzXGunYG_8MtRhX4WqIV.Lwm",
+            "Accept-Ranges": "bytes"
+          }
+        },
+        "pdf_via_direct_cname": {
+          "url": "https://pages.pressenterpriseonline.com/content/2026/12/18/PE-CompleteEdition-20261218.pdf",
+          "status": null,
+          "error": "ReadTimeout: HTTPSConnectionPool(host='pages.pressenterpriseonline.com', port=443): Read timed out. (read timeout=20)",
+          "location": null,
+          "content_type": "",
+          "content_length": null,
+          "etag": null,
+          "last_modified": null,
+          "headers": {}
+        },
+        "jpg_via_direct_cname": {
+          "url": "https://pages.pressenterpriseonline.com/content/2026/12/18/2026-12-18-0001-300W.jpg",
+          "status": null,
+          "error": "ReadTimeout: HTTPSConnectionPool(host='pages.pressenterpriseonline.com', port=443): Read timed out. (read timeout=20)",
+          "location": null,
+          "content_type": "",
+          "content_length": null,
+          "etag": null,
+          "last_modified": null,
+          "headers": {}
+        },
+        "pdf_via_legacy_hyphen": {
+          "url": "https://s3-us-east-1.amazonaws.com/pages.pressenterpriseonline.com/content/2026/12/18/PE-CompleteEdition-20261218.pdf",
+          "status": null,
+          "error": "ConnectionError: HTTPSConnectionPool(host='s3-us-east-1.amazonaws.com', port=443): Max retries exceeded with url: /pages.pressenterpriseonline.com/content/2026/12/18/PE-CompleteEdition-20261218.pdf (Caused by NameResolutionError(\"HTTPSConnection(host='s3-us-east-1.amazonaws.com', port=443): Failed to resolve 's3-us-east-1.amazonaws.com' ([Errno 7] No address associated with hostname)\"))",
+          "location": null,
+          "content_type": "",
+          "content_length": null,
+          "etag": null,
+          "last_modified": null,
+          "headers": {}
+        }
+      }
+    },
+    "s3_listings_and_manifests": {
+      "bucket_listings": [
+        {
+          "url": "https://s3.amazonaws.com/pages.pressenterpriseonline.com/?list-type=2&prefix=content/&max-keys=20",
+          "status": 403,
+          "xml_error": {
+            "code": "AccessDenied",
+            "message": "Access Denied",
+            "requestid": "A3A1B8TAWWNSCFWG"
+          },
+          "keys_found": [],
+          "prefixes_found": [],
+          "body_snippet": "<?xml version=\"1.0\" encoding=\"UTF-8\"?>\n<Error><Code>AccessDenied</Code><Message>Access Denied</Message><RequestId>A3A1B8TAWWNSCFWG</RequestId><HostId>wL88Q2cqtcDsy5toRGB6uTUnVh3a8dYKo88SSvaqchiawuhiDb05Gu3d202ZE/en3+c4ZKIdvaI=</HostId></Error>"
+        },
+        {
+          "url": "https://s3.amazonaws.com/pages.pressenterpriseonline.com/?list-type=2&prefix=content/&delimiter=/&max-keys=50",
+          "status": 403,
+          "xml_error": {
+            "code": "AccessDenied",
+            "message": "Access Denied",
+            "requestid": "A3A2W4HP9E8MJ2AE"
+          },
+          "keys_found": [],
+          "prefixes_found": [],
+          "body_snippet": "<?xml version=\"1.0\" encoding=\"UTF-8\"?>\n<Error><Code>AccessDenied</Code><Message>Access Denied</Message><RequestId>A3A2W4HP9E8MJ2AE</RequestId><HostId>ymWZslT7wxCiEvpaFmuKLqhi9sTgHeqERge+bj/GT1V64/n0ia5OXA8rk3nconOdU9a21mdAKPo=</HostId></Error>"
+        },
+        {
+          "url": "https://s3.amazonaws.com/pages.pressenterpriseonline.com/?list-type=2&prefix=content/2026/12/18/&max-keys=50",
+          "status": 403,
+          "xml_error": {
+            "code": "AccessDenied",
+            "message": "Access Denied",
+            "requestid": "A3A0ZDSKD1PWG8RV"
+          },
+          "keys_found": [],
+          "prefixes_found": [],
+          "body_snippet": "<?xml version=\"1.0\" encoding=\"UTF-8\"?>\n<Error><Code>AccessDenied</Code><Message>Access Denied</Message><RequestId>A3A0ZDSKD1PWG8RV</RequestId><HostId>2Qym4WhPxG8mMKXSk8xmM0BqinAs+r++FQjTqkM0HggyfFghlW9qqBLpnr6eUR3bGN6Hi7JuvCQ=</HostId></Error>"
+        },
+        {
+          "url": "https://s3.amazonaws.com/pages.pressenterpriseonline.com/?list-type=2&prefix=content/2012/10/12/&max-keys=50",
+          "status": 403,
+          "xml_error": {
+            "code": "AccessDenied",
+            "message": "Access Denied",
+            "requestid": "A3A5GHDPDCB63DW5"
+          },
+          "keys_found": [],
+          "prefixes_found": [],
+          "body_snippet": "<?xml version=\"1.0\" encoding=\"UTF-8\"?>\n<Error><Code>AccessDenied</Code><Message>Access Denied</Message><RequestId>A3A5GHDPDCB63DW5</RequestId><HostId>rVgyo27LW0OM29e0rPHhcdkPW/TFcQXcrIfhnUW2X7e6jlmGqGVLHLpNWR7t9Ct2cByrrJ/6w3A=</HostId></Error>"
+        },
+        {
+          "url": "https://s3.amazonaws.com/pages.pressenterpriseonline.com/?list-type=1&prefix=content/&max-keys=20",
+          "status": 403,
+          "xml_error": {
+            "code": "AccessDenied",
+            "message": "Access Denied",
+            "requestid": "ERA76W7P4257JPM0"
+          },
+          "keys_found": [],
+          "prefixes_found": [],
+          "body_snippet": "<?xml version=\"1.0\" encoding=\"UTF-8\"?>\n<Error><Code>AccessDenied</Code><Message>Access Denied</Message><RequestId>ERA76W7P4257JPM0</RequestId><HostId>ARUNo5+OvXoF3NUYz5gQ3Q6GNGGKI0Cfm21HL/tKvMtsOca043fkBpBUpAtxMQD8eTPTG5103Fw=</HostId></Error>"
+        },
+        {
+          "url": "https://s3.us-east-1.amazonaws.com/pages.pressenterpriseonline.com/?list-type=2&prefix=content/2026/12/18/&max-keys=50",
+          "status": 403,
+          "xml_error": {
+            "code": "AccessDenied",
+            "message": "Access Denied",
+            "requestid": "ERA2JWPXNX5C5MA9"
+          },
+          "keys_found": [],
+          "prefixes_found": [],
+          "body_snippet": "<?xml version=\"1.0\" encoding=\"UTF-8\"?>\n<Error><Code>AccessDenied</Code><Message>Access Denied</Message><RequestId>ERA2JWPXNX5C5MA9</RequestId><HostId>l3KI21an1baErxTTigL3sR51/opfVqvpiJ88f9YtOChgUW758PLB2t38ObuvWb3458u+EYbzngk=</HostId></Error>"
+        }
+      ],
+      "manifest_probes_tested": 126,
+      "manifest_hits": []
+    },
+    "website_inspection": {
+      "site_pages": [
+        {
+          "requested": "https://www.pressenterpriseonline.com/",
+          "final": "https://www.pressenterpriseonline.com/",
+          "status": 200,
+          "content_type": "text/html; charset=utf-8",
+          "length": 136810,
+          "error": null
+        },
+        {
+          "requested": "https://www.pressenterpriseonline.com/e-edition/",
+          "final": "https://www.pressenterpriseonline.com/e-edition/",
+          "status": 404,
+          "content_type": "text/html; charset=utf-8",
+          "length": 16107,
+          "error": null
+        },
+        {
+          "requested": "https://www.pressenterpriseonline.com/eedition/",
+          "final": "https://www.pressenterpriseonline.com/eedition/",
+          "status": 404,
+          "content_type": "text/html; charset=utf-8",
+          "length": 16106,
+          "error": null
+        },
+        {
+          "requested": "https://www.pressenterpriseonline.com/epaper/",
+          "final": "https://www.pressenterpriseonline.com/epaper/",
+          "status": 404,
+          "content_type": "text/html; charset=utf-8",
+          "length": 16104,
+          "error": null
+        },
+        {
+          "requested": "https://www.pressenterpriseonline.com/edition/",
+          "final": "https://www.pressenterpriseonline.com/edition/",
+          "status": 404,
+          "content_type": "text/html; charset=utf-8",
+          "length": 16105,
+          "error": null
+        },
+        {
+          "requested": "https://www.pressenterpriseonline.com/archive/",
+          "final": "https://www.pressenterpriseonline.com/archive",
+          "status": 200,
+          "content_type": "text/html; charset=utf-8",
+          "length": 28270,
+          "error": null
+        },
+        {
+          "requested": "https://www.pressenterpriseonline.com/archives/",
+          "final": "https://www.pressenterpriseonline.com/archives/",
+          "status": 404,
+          "content_type": "text/html; charset=utf-8",
+          "length": 16106,
+          "error": null
+        },
+        {
+          "requested": "https://www.pressenterpriseonline.com/digital-edition/",
+          "final": "https://www.pressenterpriseonline.com/digital-edition/",
+          "status": 404,
+          "content_type": "text/html; charset=utf-8",
+          "length": 16113,
+          "error": null
+        },
+        {
+          "requested": "https://www.pressenterpriseonline.com/robots.txt",
+          "final": "https://www.pressenterpriseonline.com/robots.txt",
+          "status": 200,
+          "content_type": "text/plain; charset=utf-8",
+          "length": 4817,
+          "error": null
+        },
+        {
+          "requested": "https://www.pressenterpriseonline.com/sitemap.xml",
+          "final": "https://www.pressenterpriseonline.com/sitemap.xml",
+          "status": 404,
+          "content_type": "text/html; charset=utf-8",
+          "length": 16108,
+          "error": null
+        }
+      ],
+      "iframes": [],
+      "relevant_links": [
+        "https://s3.amazonaws.com/ads.pressenterpriseonline.com/2026/12/18/383580.pdf",
+        "https://s3.amazonaws.com/ads.pressenterpriseonline.com/2026/12/18/388350.pdf",
+        "https://s3.amazonaws.com/ads.pressenterpriseonline.com/2026/12/18/391510.pdf",
+        "https://s3.amazonaws.com/ads.pressenterpriseonline.com/2026/12/18/397220.pdf",
+        "https://s3.amazonaws.com/ads.pressenterpriseonline.com/2026/12/18/432890.pdf",
+        "https://s3.amazonaws.com/ads.pressenterpriseonline.com/2026/12/18/469270.pdf",
+        "https://s3.amazonaws.com/ads.pressenterpriseonline.com/2026/12/18/522530.pdf",
+        "https://s3.amazonaws.com/ads.pressenterpriseonline.com/2026/12/18/525140.pdf",
+        "https://s3.amazonaws.com/ads.pressenterpriseonline.com/2026/12/18/541880.pdf",
+        "https://s3.amazonaws.com/ads.pressenterpriseonline.com/2026/12/18/548670.pdf",
+        "https://s3.amazonaws.com/ads.pressenterpriseonline.com/2026/12/18/549120.pdf",
+        "https://s3.amazonaws.com/ads.pressenterpriseonline.com/2026/12/18/550750.pdf",
+        "https://s3.amazonaws.com/ads.pressenterpriseonline.com/2026/12/18/553220.pdf",
+        "https://s3.amazonaws.com/ads.pressenterpriseonline.com/2026/12/18/554200.pdf",
+        "https://s3.amazonaws.com/ads.pressenterpriseonline.com/2026/12/18/554500.pdf",
+        "https://s3.amazonaws.com/ads.pressenterpriseonline.com/2026/12/18/554770.pdf",
+        "https://s3.amazonaws.com/ads.pressenterpriseonline.com/2026/12/18/555050.pdf",
+        "https://s3.amazonaws.com/ads.pressenterpriseonline.com/2026/12/18/556920.pdf",
+        "https://s3.amazonaws.com/ads.pressenterpriseonline.com/2026/12/18/560080.pdf",
+        "https://s3.amazonaws.com/ads.pressenterpriseonline.com/2026/12/18/560110.pdf",
+        "https://s3.amazonaws.com/ads.pressenterpriseonline.com/2026/12/18/560730.pdf",
+        "https://s3.amazonaws.com/ads.pressenterpriseonline.com/2026/12/18/560740.pdf",
+        "https://s3.amazonaws.com/ads.pressenterpriseonline.com/2026/12/18/561070.pdf",
+        "https://s3.amazonaws.com/ads.pressenterpriseonline.com/2026/12/18/562180.pdf",
+        "https://www.pressenterpriseonline.com/archive",
+        "https://www.pressenterpriseonline.com/archive/2026-12-09",
+        "https://www.pressenterpriseonline.com/archive/2026-12-10",
+        "https://www.pressenterpriseonline.com/archive/2026-12-11",
+        "https://www.pressenterpriseonline.com/archive/2026-12-12",
+        "https://www.pressenterpriseonline.com/archive/2026-12-13",
+        "https://www.pressenterpriseonline.com/archive/2026-12-14",
+        "https://www.pressenterpriseonline.com/archive/2026-12-15",
+        "https://www.pressenterpriseonline.com/archive/2026-12-16",
+        "https://www.pressenterpriseonline.com/archive/2026-12-17",
+        "https://www.pressenterpriseonline.com/archive/extended/go",
+        "https://www.pressenterpriseonline.com/archive?page=1",
+        "https://www.pressenterpriseonline.com/specialeditions",
+        "https://www.pressenterpriseonline.com/specialeditions/real-estate-plus"
+      ],
+      "s3_or_edition_mentions": [
+        "https://s3.amazonaws.com/ads.pressenterpriseonline.com/2026/12/18/383580.jpg",
+        "https://s3.amazonaws.com/ads.pressenterpriseonline.com/2026/12/18/383580.pdf",
+        "https://s3.amazonaws.com/ads.pressenterpriseonline.com/2026/12/18/388350.jpg",
+        "https://s3.amazonaws.com/ads.pressenterpriseonline.com/2026/12/18/388350.pdf",
+        "https://s3.amazonaws.com/ads.pressenterpriseonline.com/2026/12/18/391510.jpg",
+        "https://s3.amazonaws.com/ads.pressenterpriseonline.com/2026/12/18/391510.pdf",
+        "https://s3.amazonaws.com/ads.pressenterpriseonline.com/2026/12/18/397220.jpg",
+        "https://s3.amazonaws.com/ads.pressenterpriseonline.com/2026/12/18/397220.pdf",
+        "https://s3.amazonaws.com/ads.pressenterpriseonline.com/2026/12/18/432890.jpg",
+        "https://s3.amazonaws.com/ads.pressenterpriseonline.com/2026/12/18/432890.pdf",
+        "https://s3.amazonaws.com/ads.pressenterpriseonline.com/2026/12/18/469270.jpg",
+        "https://s3.amazonaws.com/ads.pressenterpriseonline.com/2026/12/18/469270.pdf",
+        "https://s3.amazonaws.com/ads.pressenterpriseonline.com/2026/12/18/522530.jpg",
+        "https://s3.amazonaws.com/ads.pressenterpriseonline.com/2026/12/18/522530.pdf",
+        "https://s3.amazonaws.com/ads.pressenterpriseonline.com/2026/12/18/525140.jpg",
+        "https://s3.amazonaws.com/ads.pressenterpriseonline.com/2026/12/18/525140.pdf",
+        "https://s3.amazonaws.com/ads.pressenterpriseonline.com/2026/12/18/541880.jpg",
+        "https://s3.amazonaws.com/ads.pressenterpriseonline.com/2026/12/18/541880.pdf",
+        "https://s3.amazonaws.com/ads.pressenterpriseonline.com/2026/12/18/548670.jpg",
+        "https://s3.amazonaws.com/ads.pressenterpriseonline.com/2026/12/18/548670.pdf",
+        "https://s3.amazonaws.com/ads.pressenterpriseonline.com/2026/12/18/549120.jpg",
+        "https://s3.amazonaws.com/ads.pressenterpriseonline.com/2026/12/18/549120.pdf",
+        "https://s3.amazonaws.com/ads.pressenterpriseonline.com/2026/12/18/550750.jpg",
+        "https://s3.amazonaws.com/ads.pressenterpriseonline.com/2026/12/18/550750.pdf",
+        "https://s3.amazonaws.com/ads.pressenterpriseonline.com/2026/12/18/553220.jpg",
+        "https://s3.amazonaws.com/ads.pressenterpriseonline.com/2026/12/18/553220.pdf",
+        "https://s3.amazonaws.com/ads.pressenterpriseonline.com/2026/12/18/554200.jpg",
+        "https://s3.amazonaws.com/ads.pressenterpriseonline.com/2026/12/18/554200.pdf",
+        "https://s3.amazonaws.com/ads.pressenterpriseonline.com/2026/12/18/554500.jpg",
+        "https://s3.amazonaws.com/ads.pressenterpriseonline.com/2026/12/18/554500.pdf",
+        "https://s3.amazonaws.com/ads.pressenterpriseonline.com/2026/12/18/554770.jpg",
+        "https://s3.amazonaws.com/ads.pressenterpriseonline.com/2026/12/18/554770.pdf",
+        "https://s3.amazonaws.com/ads.pressenterpriseonline.com/2026/12/18/555050.jpg",
+        "https://s3.amazonaws.com/ads.pressenterpriseonline.com/2026/12/18/555050.pdf",
+        "https://s3.amazonaws.com/ads.pressenterpriseonline.com/2026/12/18/556920.jpg",
+        "https://s3.amazonaws.com/ads.pressenterpriseonline.com/2026/12/18/556920.pdf",
+        "https://s3.amazonaws.com/ads.pressenterpriseonline.com/2026/12/18/560080.jpg",
+        "https://s3.amazonaws.com/ads.pressenterpriseonline.com/2026/12/18/560080.pdf",
+        "https://s3.amazonaws.com/ads.pressenterpriseonline.com/2026/12/18/560110.jpg",
+        "https://s3.amazonaws.com/ads.pressenterpriseonline.com/2026/12/18/560110.pdf",
+        "https://s3.amazonaws.com/ads.pressenterpriseonline.com/2026/12/18/560730.jpg",
+        "https://s3.amazonaws.com/ads.pressenterpriseonline.com/2026/12/18/560730.pdf",
+        "https://s3.amazonaws.com/ads.pressenterpriseonline.com/2026/12/18/560740.jpg",
+        "https://s3.amazonaws.com/ads.pressenterpriseonline.com/2026/12/18/560740.pdf",
+        "https://s3.amazonaws.com/ads.pressenterpriseonline.com/2026/12/18/561070.jpg",
+        "https://s3.amazonaws.com/ads.pressenterpriseonline.com/2026/12/18/561070.pdf",
+        "https://s3.amazonaws.com/ads.pressenterpriseonline.com/2026/12/18/562180.jpg",
+        "https://s3.amazonaws.com/ads.pressenterpriseonline.com/2026/12/18/562180.pdf",
+        "https://s3.us-east-1.amazonaws.com/downloads.pressenterpriseonline.com/images/PE-Icon-32x32.png",
+        "https://s3.us-east-1.amazonaws.com/pages.pressenterpriseonline.com/content/2026/12/09/2026-12-09-0001-300W.jpg",
+        "https://s3.us-east-1.amazonaws.com/pages.pressenterpriseonline.com/content/2026/12/10/2026-12-10-0001-300W.jpg",
+        "https://s3.us-east-1.amazonaws.com/pages.pressenterpriseonline.com/content/2026/12/11/2026-12-11-0001-300W.jpg",
+        "https://s3.us-east-1.amazonaws.com/pages.pressenterpriseonline.com/content/2026/12/12/2026-12-12-0001-300W.jpg",
+        "https://s3.us-east-1.amazonaws.com/pages.pressenterpriseonline.com/content/2026/12/13/2026-12-13-0001-300W.jpg",
+        "https://s3.us-east-1.amazonaws.com/pages.pressenterpriseonline.com/content/2026/12/14/2026-12-14-0001-300W.jpg",
+        "https://s3.us-east-1.amazonaws.com/pages.pressenterpriseonline.com/content/2026/12/15/2026-12-15-0001-300W.jpg",
+        "https://s3.us-east-1.amazonaws.com/pages.pressenterpriseonline.com/content/2026/12/16/2026-12-16-0001-300W.jpg",
+        "https://s3.us-east-1.amazonaws.com/pages.pressenterpriseonline.com/content/2026/12/17/2026-12-17-0001-300W.jpg",
+        "https://s3.us-east-1.amazonaws.com/pages.pressenterpriseonline.com/content/2026/12/18/2026-12-18-0001-300W.jpg",
+        "https://s3.us-east-1.amazonaws.com/pages.pressenterpriseonline.com/content/2026/12/18/2026-12-18-0002-300W.jpg"
+      ],
+      "script_findings": [
+        {
+          "script_url": "https://www.pressenterpriseonline.com/core/assets/vendor/jquery/jquery.min.js?v=4.1.0",
+          "status": 200,
+          "matches": []
+        },
+        {
+          "script_url": "https://www.pressenterpriseonline.com/core/assets/vendor/once/once.min.js?v=1.0.1",
+          "status": 200,
+          "matches": []
+        },
+        {
+          "script_url": "https://www.pressenterpriseonline.com/modules/contrib/google_tag/js/gtag.js?tq86bn",
+          "status": 200,
+          "matches": []
+        },
+        {
+          "script_url": "https://www.pressenterpriseonline.com/sites/default/files/js/js_2H2OiDaG_NlUhdcPmb8Fgxx7VX66nAVmU49sD5vnkC8.js?language=en&amp;theme=bootstrap&amp;libraries=eJx1jFsKgDAMBC8k9ByeIkhdbaSk2MSW3t4i-OPjc2eHUTZUnkFTRDbHwjYURlXS2LGGVN22H8iNQirIoxjkrfTECiOWJT0_8s1H3JFr_Cif9ASud0GA",
+          "status": 200,
+          "matches": []
+        },
+        {
+          "script_url": "https://www.pressenterpriseonline.com/sites/default/files/js/js_Ib4-Ep0N7ynTV4FLz6ln0ZWNVYwWI_oDg5OGaL3IsVA.js?language=en&amp;theme=bootstrap&amp;libraries=eJxLzi9K1U8pKi1IzAlOLSnJzEsv1klGiAEAw90MPg",
+          "status": 200,
+          "matches": []
+        },
+        {
+          "script_url": "https://www.pressenterpriseonline.com/sites/default/files/js/js_MySb8SUZCyw9A5E6qjB4DRiVPtop56ndTHKzrN_27oU.js?language=en&amp;theme=bootstrap&amp;libraries=eJzLKixNLaqMT0ktKEpNTixJTYlPK81LLsnMzyvWT8_JT0rM0S1OLsosKCkGAHOYER4",
+          "status": 200,
+          "matches": []
+        },
+        {
+          "script_url": "https://www.pressenterpriseonline.com/sites/default/files/js/js_O6Iyy5scWgR-e_tFWOV5zEproglJ5vrtzwPZ8Rrl7EI.js?language=en&amp;theme=bootstrap&amp;libraries=eJxLzi9K1U8pKi1IzAlOLSnJzEsvBgBLhwey",
+          "status": 200,
+          "matches": []
+        },
+        {
+          "script_url": "https://www.pressenterpriseonline.com/sites/default/files/js/js_ex3se_94P58DldhrzleL33hdME1ffNSViuW8y7nzlik.js?language=en&amp;theme=bootstrap&amp;libraries=eJxLzi9K1U8pKi1IzAEAGfkEYQ",
+          "status": 200,
+          "matches": []
+        },
+        {
+          "script_url": "https://www.pressenterpriseonline.com/sites/default/files/js/js_mfO4URDaM05kFnJYYOBhTz0ONbnieRk-DhCyrwh5ZuI.js?language=en&amp;theme=bootstrap&amp;libraries=eJwry0wtL44vzslMSS3OyC-PT65MzknVzyrOzzMCAJ3nCuo",
+          "status": 200,
+          "matches": []
+        },
+        {
+          "script_url": "https://www.pressenterpriseonline.com/sites/default/files/js/js_qtERsDEAKozx9ZWh6fovo-pMXYFpkNn9vP0lf7uEHxc.js?language=en&amp;theme=bootstrap&amp;libraries=eJxLz8lMzyhJyq_QT4exdOAs_cy8zBIA7mgNlw",
+          "status": 200,
+          "matches": []
+        },
+        {
+          "script_url": "https://www.pressenterpriseonline.com/sites/default/files/js/js_sLMIloTdFKyaVxqm4mu9K-TcPQQ52PHqgZTtciVdLzI.js?language=en&amp;theme=bootstrap&amp;libraries=eJwrzixJLc9MSY1PzEktKtHPzMssAQBOUQe5",
+          "status": 200,
+          "matches": []
+        },
+        {
+          "script_url": "https://www.pressenterpriseonline.com/sites/default/files/js/js_tNkWHovQkeBYgDQplkWgGkLhuiFGpaj1dhrYDBVjWEU.js?language=en&amp;theme=bootstrap&amp;libraries=eJxLys8vKS4pSizQT8_JT0rM0S0uqczJzEsHAHoLCbY",
+          "status": 200,
+          "matches": []
+        }
+      ]
+    },
+    "higher_res_and_per_page": {
+      "sample_date": "2026-12-18",
+      "total_variants_probed": 216,
+      "hits": [
+        {
+          "label": "p1_150W.jpg",
+          "url": "https://s3.us-east-1.amazonaws.com/pages.pressenterpriseonline.com/content/2026/12/18/2026-12-18-0001-150W.jpg",
+          "status": 200,
+          "content_type": "image/jpeg",
+          "content_length": 24781,
+          "etag": "b987969418a63ac77bb5d05bd46d1925",
+          "dimensions": {
+            "format": "JPEG",
+            "width": 150,
+            "height": 275
+          }
+        },
+        {
+          "label": "p1_300W.jpg",
+          "url": "https://s3.us-east-1.amazonaws.com/pages.pressenterpriseonline.com/content/2026/12/18/2026-12-18-0001-300W.jpg",
+          "status": 200,
+          "content_type": "image/jpeg",
+          "content_length": 91777,
+          "etag": "4c2b93925a6e896375f119308f2517f9",
+          "dimensions": {
+            "format": "JPEG",
+            "width": 300,
+            "height": 550
+          }
+        },
+        {
+          "label": "page2_300W.jpg",
+          "url": "https://s3.us-east-1.amazonaws.com/pages.pressenterpriseonline.com/content/2026/12/18/2026-12-18-0002-300W.jpg",
+          "status": 200,
+          "content_type": "image/jpeg",
+          "content_length": 93019,
+          "etag": "0602429b38e89f067966d86ad8da6624",
+          "dimensions": {
+            "format": "JPEG",
+            "width": 300,
+            "height": 550
+          }
+        }
+      ]
+    },
+    "oct2012_anomaly": {
+      "oct12_to_nov15_timeline": [
+        {
+          "date": "2012-10-12",
+          "pdf_status": 200,
+          "pdf_bytes": 23797613,
+          "jpg_300W_status": 403,
+          "jpg_300W_bytes": null
+        },
+        {
+          "date": "2012-10-13",
+          "pdf_status": 200,
+          "pdf_bytes": 20895900,
+          "jpg_300W_status": 403,
+          "jpg_300W_bytes": null
+        },
+        {
+          "date": "2012-10-14",
+          "pdf_status": 200,
+          "pdf_bytes": 26481437,
+          "jpg_300W_status": 403,
+          "jpg_300W_bytes": null
+        },
+        {
+          "date": "2012-10-15",
+          "pdf_status": 200,
+          "pdf_bytes": 16174752,
+          "jpg_300W_status": 403,
+          "jpg_300W_bytes": null
+        },
+        {
+          "date": "2012-10-16",
+          "pdf_status": 200,
+          "pdf_bytes": 15904284,
+          "jpg_300W_status": 403,
+          "jpg_300W_bytes": null
+        },
+        {
+          "date": "2012-10-17",
+          "pdf_status": 200,
+          "pdf_bytes": 19167015,
+          "jpg_300W_status": 403,
+          "jpg_300W_bytes": null
+        },
+        {
+          "date": "2012-10-18",
+          "pdf_status": 200,
+          "pdf_bytes": 18850670,
+          "jpg_300W_status": 403,
+          "jpg_300W_bytes": null
+        },
+        {
+          "date": "2012-10-19",
+          "pdf_status": 200,
+          "pdf_bytes": 18119170,
+          "jpg_300W_status": 200,
+          "jpg_300W_bytes": 90295
+        },
+        {
+          "date": "2012-10-20",
+          "pdf_status": 200,
+          "pdf_bytes": 20175278,
+          "jpg_300W_status": 200,
+          "jpg_300W_bytes": 91651
+        },
+        {
+          "date": "2012-10-21",
+          "pdf_status": 200,
+          "pdf_bytes": 28185372,
+          "jpg_300W_status": 200,
+          "jpg_300W_bytes": 89326
+        },
+        {
+          "date": "2012-10-22",
+          "pdf_status": 200,
+          "pdf_bytes": 14461738,
+          "jpg_300W_status": 200,
+          "jpg_300W_bytes": 92791
+        },
+        {
+          "date": "2012-10-23",
+          "pdf_status": 200,
+          "pdf_bytes": 12894360,
+          "jpg_300W_status": 200,
+          "jpg_300W_bytes": 90264
+        },
+        {
+          "date": "2012-10-24",
+          "pdf_status": 200,
+          "pdf_bytes": 18651414,
+          "jpg_300W_status": 200,
+          "jpg_300W_bytes": 88557
+        },
+        {
+          "date": "2012-10-25",
+          "pdf_status": 200,
+          "pdf_bytes": 20221322,
+          "jpg_300W_status": 200,
+          "jpg_300W_bytes": 95538
+        },
+        {
+          "date": "2012-10-26",
+          "pdf_status": 200,
+          "pdf_bytes": 17990719,
+          "jpg_300W_status": 200,
+          "jpg_300W_bytes": 93446
+        },
+        {
+          "date": "2012-10-27",
+          "pdf_status": 200,
+          "pdf_bytes": 18611386,
+          "jpg_300W_status": 200,
+          "jpg_300W_bytes": 93744
+        },
+        {
+          "date": "2012-10-28",
+          "pdf_status": 200,
+          "pdf_bytes": 28269670,
+          "jpg_300W_status": 200,
+          "jpg_300W_bytes": 94969
+        },
+        {
+          "date": "2012-10-29",
+          "pdf_status": 200,
+          "pdf_bytes": 17054714,
+          "jpg_300W_status": 200,
+          "jpg_300W_bytes": 94551
+        },
+        {
+          "date": "2012-10-30",
+          "pdf_status": 200,
+          "pdf_bytes": 15247904,
+          "jpg_300W_status": 200,
+          "jpg_300W_bytes": 91930
+        },
+        {
+          "date": "2012-10-31",
+          "pdf_status": 200,
+          "pdf_bytes": 16378099,
+          "jpg_300W_status": 200,
+          "jpg_300W_bytes": 89725
+        },
+        {
+          "date": "2012-11-01",
+          "pdf_status": 200,
+          "pdf_bytes": 17027737,
+          "jpg_300W_status": 200,
+          "jpg_300W_bytes": 93493
+        },
+        {
+          "date": "2012-11-02",
+          "pdf_status": 200,
+          "pdf_bytes": 17885550,
+          "jpg_300W_status": 200,
+          "jpg_300W_bytes": 91583
+        },
+        {
+          "date": "2012-11-03",
+          "pdf_status": 200,
+          "pdf_bytes": 16001056,
+          "jpg_300W_status": 200,
+          "jpg_300W_bytes": 89534
+        },
+        {
+          "date": "2012-11-04",
+          "pdf_status": 200,
+          "pdf_bytes": 28217892,
+          "jpg_300W_status": 200,
+          "jpg_300W_bytes": 91790
+        },
+        {
+          "date": "2012-11-05",
+          "pdf_status": 200,
+          "pdf_bytes": 11047521,
+          "jpg_300W_status": 200,
+          "jpg_300W_bytes": 92299
+        },
+        {
+          "date": "2012-11-06",
+          "pdf_status": 200,
+          "pdf_bytes": 11697900,
+          "jpg_300W_status": 200,
+          "jpg_300W_bytes": 89150
+        },
+        {
+          "date": "2012-11-07",
+          "pdf_status": 200,
+          "pdf_bytes": 13770729,
+          "jpg_300W_status": 200,
+          "jpg_300W_bytes": 91380
+        },
+        {
+          "date": "2012-11-08",
+          "pdf_status": 200,
+          "pdf_bytes": 16267706,
+          "jpg_300W_status": 200,
+          "jpg_300W_bytes": 95061
+        },
+        {
+          "date": "2012-11-09",
+          "pdf_status": 200,
+          "pdf_bytes": 17907864,
+          "jpg_300W_status": 200,
+          "jpg_300W_bytes": 93748
+        },
+        {
+          "date": "2012-11-10",
+          "pdf_status": 200,
+          "pdf_bytes": 19436373,
+          "jpg_300W_status": 200,
+          "jpg_300W_bytes": 83062
+        },
+        {
+          "date": "2012-11-11",
+          "pdf_status": 200,
+          "pdf_bytes": 29353321,
+          "jpg_300W_status": 200,
+          "jpg_300W_bytes": 98497
+        },
+        {
+          "date": "2012-11-12",
+          "pdf_status": 200,
+          "pdf_bytes": 13517970,
+          "jpg_300W_status": 200,
+          "jpg_300W_bytes": 90670
+        },
+        {
+          "date": "2012-11-13",
+          "pdf_status": 200,
+          "pdf_bytes": 17169783,
+          "jpg_300W_status": 200,
+          "jpg_300W_bytes": 88627
+        },
+        {
+          "date": "2012-11-14",
+          "pdf_status": 200,
+          "pdf_bytes": 17787903,
+          "jpg_300W_status": 200,
+          "jpg_300W_bytes": 94623
+        },
+        {
+          "date": "2012-11-15",
+          "pdf_status": 200,
+          "pdf_bytes": 19096938,
+          "jpg_300W_status": 200,
+          "jpg_300W_bytes": 91984
+        }
+      ],
+      "first_300W_jpg_date_in_window": "2012-10-19",
+      "oct12_jpg_error_response": {
+        "status": 403,
+        "xml_error": {
+          "code": "AccessDenied",
+          "message": "Access Denied",
+          "requestid": "C0DV47XKAV4YMN7J"
+        },
+        "body_snippet": "<?xml version=\"1.0\" encoding=\"UTF-8\"?>\n<Error><Code>AccessDenied</Code><Message>Access Denied</Message><RequestId>C0DV47XKAV4YMN7J</RequestId><HostId>nb9esfScsecJkZMNaUhuaWCf+L3z/s+FSYt6jOMCJVOEOUUJBICuMx8VmVjQ+qBDmpaRz2OdcXE=</HostId></Error>"
+      },
+      "probed_dates": [
+        "2012-10-12",
+        "2012-10-13",
+        "2012-10-14",
+        "2012-10-15"
+      ],
+      "alt_patterns_tested_total": 240,
+      "alt_preview_hits": [
+        {
+          "date": "2012-10-12",
+          "filename": "2012-10-12-0001.jpg",
+          "url": "https://s3.us-east-1.amazonaws.com/pages.pressenterpriseonline.com/content/2012/10/12/2012-10-12-0001.jpg",
+          "status": 200,
+          "content_type": "image/jpeg",
+          "content_length": 86421
+        },
+        {
+          "date": "2012-10-12",
+          "filename": "2012-10-12-0001.jpg",
+          "url": "https://s3.amazonaws.com/pages.pressenterpriseonline.com/content/2012/10/12/2012-10-12-0001.jpg",
+          "status": 200,
+          "content_type": "image/jpeg",
+          "content_length": 86421
+        },
+        {
+          "date": "2012-10-13",
+          "filename": "2012-10-13-0001.jpg",
+          "url": "https://s3.us-east-1.amazonaws.com/pages.pressenterpriseonline.com/content/2012/10/13/2012-10-13-0001.jpg",
+          "status": 200,
+          "content_type": "image/jpeg",
+          "content_length": 86875
+        },
+        {
+          "date": "2012-10-13",
+          "filename": "2012-10-13-0001.jpg",
+          "url": "https://s3.amazonaws.com/pages.pressenterpriseonline.com/content/2012/10/13/2012-10-13-0001.jpg",
+          "status": 200,
+          "content_type": "image/jpeg",
+          "content_length": 86875
+        },
+        {
+          "date": "2012-10-14",
+          "filename": "2012-10-14-0001.jpg",
+          "url": "https://s3.us-east-1.amazonaws.com/pages.pressenterpriseonline.com/content/2012/10/14/2012-10-14-0001.jpg",
+          "status": 200,
+          "content_type": "image/jpeg",
+          "content_length": 96623
+        },
+        {
+          "date": "2012-10-14",
+          "filename": "2012-10-14-0001.jpg",
+          "url": "https://s3.amazonaws.com/pages.pressenterpriseonline.com/content/2012/10/14/2012-10-14-0001.jpg",
+          "status": 200,
+          "content_type": "image/jpeg",
+          "content_length": 96623
+        },
+        {
+          "date": "2012-10-15",
+          "filename": "2012-10-15-0001.jpg",
+          "url": "https://s3.us-east-1.amazonaws.com/pages.pressenterpriseonline.com/content/2012/10/15/2012-10-15-0001.jpg",
+          "status": 200,
+          "content_type": "image/jpeg",
+          "content_length": 88435
+        },
+        {
+          "date": "2012-10-15",
+          "filename": "2012-10-15-0001.jpg",
+          "url": "https://s3.amazonaws.com/pages.pressenterpriseonline.com/content/2012/10/15/2012-10-15-0001.jpg",
+          "status": 200,
+          "content_type": "image/jpeg",
+          "content_length": 88435
+        }
+      ]
+    },
+    "earliest_boundary": {
+      "checked_daily_range": "2011-01-01..2012-10-11",
+      "daily_dates_checked": 650,
+      "standard_hits_before_2012_10_12": [],
+      "alt_pdf_dates_checked": 120,
+      "alt_pdf_hits_before_2012_10_12": [],
+      "spot_check_2005_2010_dates": 144,
+      "spot_check_hits": [],
+      "confirmed_earliest_date": "2012-10-12"
+    },
+    "http_requests_used": 3468
+  },
+  "phase2_summary": {
+    "total_calendar_days_scanned": 5181,
+    "first_available_date": "2012-10-12",
+    "last_available_date": "2026-12-18",
+    "network_error_dates_count": 0,
+    "network_error_dates": [],
+    "counts": {
+      "both_ok": 5162,
+      "pdf_only": 8,
+      "jpg_only": 1,
+      "both_missing": 10
+    },
+    "pdf_only_dates": [
+      "2012-10-12",
+      "2012-10-13",
+      "2012-10-14",
+      "2012-10-15",
+      "2012-10-16",
+      "2012-10-17",
+      "2012-10-18",
+      "2013-09-08"
+    ],
+    "pdf_only_ranges": [
+      {
+        "start": "2012-10-12",
+        "end": "2012-10-18",
+        "days": 7
+      },
+      {
+        "start": "2013-09-08",
+        "end": "2013-09-08",
+        "days": 1
+      }
+    ],
+    "jpg_only_dates": [
+      {
+        "date": "2023-01-01",
+        "alt_pdf_hits": []
+      }
+    ],
+    "both_missing_ranges_ge2_days": [],
+    "recurring_holiday_missing_counts": {
+      "New Year's Day": 2,
+      "Independence Day": 2,
+      "Christmas Day": 1,
+      "Memorial Day": 1,
+      "Labor Day": 1
+    },
+    "per_year_schedule": {
+      "2012": {
+        "total_days": 81,
+        "present_days": 81,
+        "missing_days": 0,
+        "present_by_dow": {
+          "Fri": 12,
+          "Sat": 12,
+          "Sun": 12,
+          "Mon": 12,
+          "Tue": 11,
+          "Wed": 11,
+          "Thu": 11
+        },
+        "missing_by_dow": {}
+      },
+      "2013": {
+        "total_days": 365,
+        "present_days": 365,
+        "missing_days": 0,
+        "present_by_dow": {
+          "Tue": 53,
+          "Wed": 52,
+          "Thu": 52,
+          "Fri": 52,
+          "Sat": 52,
+          "Sun": 52,
+          "Mon": 52
+        },
+        "missing_by_dow": {}
+      },
+      "2014": {
+        "total_days": 365,
+        "present_days": 365,
+        "missing_days": 0,
+        "present_by_dow": {
+          "Wed": 53,
+          "Thu": 52,
+          "Fri": 52,
+          "Sat": 52,
+          "Sun": 52,
+          "Mon": 52,
+          "Tue": 52
+        },
+        "missing_by_dow": {}
+      },
+      "2015": {
+        "total_days": 365,
+        "present_days": 365,
+        "missing_days": 0,
+        "present_by_dow": {
+          "Thu": 53,
+          "Fri": 52,
+          "Sat": 52,
+          "Sun": 52,
+          "Mon": 52,
+          "Tue": 52,
+          "Wed": 52
+        },
+        "missing_by_dow": {}
+      },
+      "2016": {
+        "total_days": 366,
+        "present_days": 366,
+        "missing_days": 0,
+        "present_by_dow": {
+          "Fri": 53,
+          "Sat": 53,
+          "Sun": 52,
+          "Mon": 52,
+          "Tue": 52,
+          "Wed": 52,
+          "Thu": 52
+        },
+        "missing_by_dow": {}
+      },
+      "2017": {
+        "total_days": 365,
+        "present_days": 365,
+        "missing_days": 0,
+        "present_by_dow": {
+          "Sun": 53,
+          "Mon": 52,
+          "Tue": 52,
+          "Wed": 52,
+          "Thu": 52,
+          "Fri": 52,
+          "Sat": 52
+        },
+        "missing_by_dow": {}
+      },
+      "2018": {
+        "total_days": 365,
+        "present_days": 365,
+        "missing_days": 0,
+        "present_by_dow": {
+          "Mon": 53,
+          "Tue": 52,
+          "Wed": 52,
+          "Thu": 52,
+          "Fri": 52,
+          "Sat": 52,
+          "Sun": 52
+        },
+        "missing_by_dow": {}
+      },
+      "2019": {
+        "total_days": 365,
+        "present_days": 365,
+        "missing_days": 0,
+        "present_by_dow": {
+          "Tue": 53,
+          "Wed": 52,
+          "Thu": 52,
+          "Fri": 52,
+          "Sat": 52,
+          "Sun": 52,
+          "Mon": 52
+        },
+        "missing_by_dow": {}
+      },
+      "2020": {
+        "total_days": 366,
+        "present_days": 366,
+        "missing_days": 0,
+        "present_by_dow": {
+          "Wed": 53,
+          "Thu": 53,
+          "Fri": 52,
+          "Sat": 52,
+          "Sun": 52,
+          "Mon": 52,
+          "Tue": 52
+        },
+        "missing_by_dow": {}
+      },
+      "2021": {
+        "total_days": 365,
+        "present_days": 365,
+        "missing_days": 0,
+        "present_by_dow": {
+          "Fri": 53,
+          "Sat": 52,
+          "Sun": 52,
+          "Mon": 52,
+          "Tue": 52,
+          "Wed": 52,
+          "Thu": 52
+        },
+        "missing_by_dow": {}
+      },
+      "2022": {
+        "total_days": 365,
+        "present_days": 365,
+        "missing_days": 0,
+        "present_by_dow": {
+          "Sat": 53,
+          "Sun": 52,
+          "Mon": 52,
+          "Tue": 52,
+          "Wed": 52,
+          "Thu": 52,
+          "Fri": 52
+        },
+        "missing_by_dow": {}
+      },
+      "2023": {
+        "total_days": 365,
+        "present_days": 365,
+        "missing_days": 0,
+        "present_by_dow": {
+          "Sun": 53,
+          "Mon": 52,
+          "Tue": 52,
+          "Wed": 52,
+          "Thu": 52,
+          "Fri": 52,
+          "Sat": 52
+        },
+        "missing_by_dow": {}
+      },
+      "2024": {
+        "total_days": 366,
+        "present_days": 366,
+        "missing_days": 0,
+        "present_by_dow": {
+          "Mon": 53,
+          "Tue": 53,
+          "Wed": 52,
+          "Thu": 52,
+          "Fri": 52,
+          "Sat": 52,
+          "Sun": 52
+        },
+        "missing_by_dow": {}
+      },
+      "2025": {
+        "total_days": 365,
+        "present_days": 361,
+        "missing_days": 4,
+        "present_by_dow": {
+          "Thu": 51,
+          "Fri": 51,
+          "Sat": 52,
+          "Sun": 51,
+          "Mon": 52,
+          "Tue": 52,
+          "Wed": 52
+        },
+        "missing_by_dow": {
+          "Wed": 1,
+          "Sun": 1,
+          "Fri": 1,
+          "Thu": 1
+        }
+      },
+      "2026": {
+        "total_days": 352,
+        "present_days": 346,
+        "missing_days": 6,
+        "present_by_dow": {
+          "Fri": 51,
+          "Sat": 49,
+          "Sun": 49,
+          "Mon": 47,
+          "Tue": 50,
+          "Wed": 50,
+          "Thu": 50
+        },
+        "missing_by_dow": {
+          "Thu": 1,
+          "Mon": 3,
+          "Sun": 1,
+          "Sat": 1
+        }
+      }
+    },
+    "extra_preview_coverage": {
+      "label": null,
+      "available_count": 0,
+      "first_available_date": null
+    },
+    "content_type_counts": {
+      "pdf": {
+        "application/pdf": 5169,
+        "pdf": 1
+      },
+      "jpg_300W": {
+        "image/jpeg": 5163
+      }
+    },
+    "integrity_anomalies": [],
+    "small_pdf_warnings_count": 0,
+    "small_pdf_warnings": [],
+    "duplicate_etags": {
+      "pdf_duplicate_count": 0,
+      "pdf_samples": [],
+      "jpg_duplicate_count": 6,
+      "jpg_samples": [
+        [
+          "8c9e9d51bad447f414a77e6b6e3da18a",
+          [
+            "2022-12-24",
+            "2022-12-25"
+          ]
+        ],
+        [
+          "b589b155f83c1c69783c5440863da881",
+          [
+            "2022-12-31",
+            "2023-01-01"
+          ]
+        ],
+        [
+          "1b0f14d8b1d9ff7bfcb5e201db753fcc",
+          [
+            "2023-12-24",
+            "2023-12-25"
+          ]
+        ],
+        [
+          "9a0a1a20c7bade3ed7384ab103c1482d",
+          [
+            "2023-12-31",
+            "2024-01-01"
+          ]
+        ],
+        [
+          "178a155fd38fde605141c4b0b8ae3af5",
+          [
+            "2024-03-30",
+            "2024-03-31"
+          ]
+        ],
+        [
+          "e445a01ba1c397b6e2b1487db240e9db",
+          [
+            "2024-12-24",
+            "2024-12-25"
+          ]
+        ]
+      ]
+    }
+  },
+  "phase3_summary": {
+    "editions_analyzed": 60,
+    "pdf": {
+      "normal_window": {
+        "count": 60,
+        "earliest": "21:05 ET (prev day)",
+        "p10": "22:06 ET (prev day)",
+        "median": "22:54 ET (prev day)",
+        "p90": "00:22 ET (same day)",
+        "latest": "02:18 ET (same day)",
+        "median_offset_hours": -1.1
+      },
+      "by_schedule": {
+        "Weekday (Mon-Fri)": {
+          "count": 44,
+          "earliest": "21:05 ET (prev day)",
+          "p10": "22:05 ET (prev day)",
+          "median": "22:37 ET (prev day)",
+          "p90": "23:21 ET (prev day)",
+          "latest": "01:36 ET (same day)",
+          "median_offset_hours": -1.38
+        },
+        "Sunday": {
+          "count": 8,
+          "earliest": "22:30 ET (prev day)",
+          "p10": "22:30 ET (prev day)",
+          "median": "23:11 ET (prev day)",
+          "p90": "23:30 ET (prev day)",
+          "latest": "00:16 ET (same day)",
+          "median_offset_hours": -0.81
+        },
+        "Saturday": {
+          "count": 8,
+          "earliest": "23:29 ET (prev day)",
+          "p10": "23:29 ET (prev day)",
+          "median": "00:55 ET (same day)",
+          "p90": "01:43 ET (same day)",
+          "latest": "02:18 ET (same day)",
+          "median_offset_hours": 0.91
+        }
+      },
+      "late_or_backfill_outliers_count": 0,
+      "outliers": []
+    },
+    "jpg_300W": {
+      "normal_window": {
+        "count": 60,
+        "earliest": "21:24 ET (prev day)",
+        "p10": "21:56 ET (prev day)",
+        "median": "22:18 ET (prev day)",
+        "p90": "23:15 ET (prev day)",
+        "latest": "14:04 ET (same day)",
+        "median_offset_hours": -1.7
+      },
+      "by_schedule": {
+        "Weekday (Mon-Fri)": {
+          "count": 44,
+          "earliest": "21:28 ET (prev day)",
+          "p10": "21:56 ET (prev day)",
+          "median": "22:17 ET (prev day)",
+          "p90": "23:15 ET (prev day)",
+          "latest": "14:04 ET (same day)",
+          "median_offset_hours": -1.72
+        },
+        "Sunday": {
+          "count": 8,
+          "earliest": "21:24 ET (prev day)",
+          "p10": "21:24 ET (prev day)",
+          "median": "22:21 ET (prev day)",
+          "p90": "22:32 ET (prev day)",
+          "latest": "00:06 ET (same day)",
+          "median_offset_hours": -1.65
+        },
+        "Saturday": {
+          "count": 8,
+          "earliest": "21:59 ET (prev day)",
+          "p10": "21:59 ET (prev day)",
+          "median": "22:22 ET (prev day)",
+          "p90": "23:12 ET (prev day)",
+          "latest": "23:15 ET (prev day)",
+          "median_offset_hours": -1.63
+        }
+      },
+      "late_or_backfill_outliers_count": 0,
+      "outliers": []
+    },
+    "jpg_minus_pdf_minutes": {
+      "count": 60,
+      "min": -259.28,
+      "median": -20.36,
+      "max": 1019.18
+    }
+  }
+}

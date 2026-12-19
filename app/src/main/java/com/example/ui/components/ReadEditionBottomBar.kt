@@ -47,6 +47,7 @@ import androidx.compose.ui.unit.sp
 @Composable
 fun ReadEditionBottomBar(
     isCached: Boolean,
+    hasPdf: Boolean = true,
     downloadProgress: Float?,
     onButtonClick: () -> Unit,
     modifier: Modifier = Modifier
@@ -74,6 +75,7 @@ fun ReadEditionBottomBar(
             ) {
                 ReadEditionProgressButton(
                     isCached = isCached,
+                    hasPdf = hasPdf,
                     downloadProgress = downloadProgress,
                     onClick = onButtonClick,
                     modifier = Modifier.fillMaxWidth()
@@ -86,6 +88,7 @@ fun ReadEditionBottomBar(
 @Composable
 private fun ReadEditionProgressButton(
     isCached: Boolean,
+    hasPdf: Boolean,
     downloadProgress: Float?,
     onClick: () -> Unit,
     modifier: Modifier = Modifier
@@ -108,10 +111,11 @@ private fun ReadEditionProgressButton(
     val labelText = when {
         isLoading -> "Downloading edition · ${(animatedProgress * 100).toInt()}%"
         isCached -> "Read this edition"
+        !hasPdf -> "Read page images"
         else -> "Download to read this edition"
     }
 
-    val buttonIcon = if (isCached) {
+    val buttonIcon = if (isCached || !hasPdf) {
         Icons.AutoMirrored.Filled.MenuBook
     } else {
         Icons.Default.Download

@@ -71,8 +71,11 @@ import coil.compose.AsyncImagePainter
 import coil.compose.rememberAsyncImagePainter
 import coil.request.CachePolicy
 import coil.request.ImageRequest
-import coil.size.Size
+import coil.size.Precision
+import coil.size.Scale
+import com.example.data.model.EditionDate
 import com.example.data.model.EditionInfo
+import com.example.data.repository.NewspaperRepository
 import com.example.ui.theme.NewsprintWhite
 import kotlinx.coroutines.Job
 import kotlinx.coroutines.launch
@@ -85,14 +88,15 @@ private enum class ReaderSingleFingerGesture {
     VerticalScroll
 }
 
-private val CarouselDeskGapColor = Color(0xFFE5E2DB)
-
 @Composable
 fun NewspaperReaderView(
     edition: EditionInfo,
     cachedPdfFile: File?,
+    isEditionSaved: Boolean,
     prevCachedPdfFile: File?,
     nextCachedPdfFile: File?,
+    prevAvailableDate: EditionDate?,
+    nextAvailableDate: EditionDate?,
     isViewingPaper: Boolean,
     currentPage: Int,
     canGoPrevDay: Boolean,
@@ -114,12 +118,8 @@ fun NewspaperReaderView(
     val hasPrevSlot = if (isViewingPaper) currentPage > 1 else canGoPrevDay
     val hasNextSlot = if (isViewingPaper) currentPage < totalPages else canGoNextDay
 
-    val prevDate = remember(edition.date, canGoPrevDay) {
-        if (canGoPrevDay) edition.date.plusDays(-1) else null
-    }
-    val nextDate = remember(edition.date, canGoNextDay) {
-        if (canGoNextDay) edition.date.plusDays(1) else null
-    }
+    val prevDate = if (canGoPrevDay) prevAvailableDate else null
+    val nextDate = if (canGoNextDay) nextAvailableDate else null
 
     val prevPdfFile = if (isViewingPaper) {
         if (currentPage > 1) cachedPdfFile else null
@@ -198,11 +198,19 @@ fun NewspaperReaderView(
         }
     }
 
-    // Current & adjacent low-res front page painters (matched to Size.ORIGINAL prefetch cache keys)
+    // Current & adjacent page/cover painters (matched to bounded PREVIEW_MAX_IMAGE_SIZE prefetch keys
+    // so mislabeled 3600x6600 "300W" JPEGs never OOM-crash, and JPG-only editions like 2023-01-01 can flip all pages)
+    val activePreviewUrl = if (isViewingPaper && cachedPdfFile == null) {
+        edition.date.toPageImageUrl(displayedPage)
+    } else {
+        edition.frontPageUrl
+    }
     val previewPainter = rememberAsyncImagePainter(
         model = ImageRequest.Builder(context)
-            .data(edition.frontPageUrl)
-            .size(Size.ORIGINAL)
+            .data(activePreviewUrl)
+            .size(NewspaperRepository.PREVIEW_MAX_IMAGE_SIZE)
+            .precision(Precision.INEXACT)
+            .scale(Scale.FIT)
             .memoryCachePolicy(CachePolicy.ENABLED)
             .diskCachePolicy(CachePolicy.ENABLED)
             .crossfade(false)
@@ -210,11 +218,22 @@ fun NewspaperReaderView(
     )
     val previewState = previewPainter.state
 
-    val prevPreviewPainter = if (!isViewingPaper && prevDate != null) {
+    val prevPreviewUrl = when {
+        isViewingPaper && cachedPdfFile == null && currentPage > 1 -> {
+            edition.date.toPageImageUrl(currentPage - 1)
+        }
+        !isViewingPaper && prevDate != null -> {
+            prevDate.toPageImageUrl(1)
+        }
+        else -> null
+    }
+    val prevPreviewPainter = if (prevPreviewUrl != null) {
         rememberAsyncImagePainter(
             model = ImageRequest.Builder(context)
-                .data(prevDate.toPageImageUrl(1))
-                .size(Size.ORIGINAL)
+                .data(prevPreviewUrl)
+                .size(NewspaperRepository.PREVIEW_MAX_IMAGE_SIZE)
+                .precision(Precision.INEXACT)
+                .scale(Scale.FIT)
                 .memoryCachePolicy(CachePolicy.ENABLED)
                 .diskCachePolicy(CachePolicy.ENABLED)
                 .crossfade(false)
@@ -224,11 +243,22 @@ fun NewspaperReaderView(
         null
     }
 
-    val nextPreviewPainter = if (!isViewingPaper && nextDate != null) {
+    val nextPreviewUrl = when {
+        isViewingPaper && cachedPdfFile == null && currentPage < totalPages -> {
+            edition.date.toPageImageUrl(currentPage + 1)
+        }
+        !isViewingPaper && nextDate != null -> {
+            nextDate.toPageImageUrl(1)
+        }
+        else -> null
+    }
+    val nextPreviewPainter = if (nextPreviewUrl != null) {
         rememberAsyncImagePainter(
             model = ImageRequest.Builder(context)
-                .data(nextDate.toPageImageUrl(1))
-                .size(Size.ORIGINAL)
+                .data(nextPreviewUrl)
+                .size(NewspaperRepository.PREVIEW_MAX_IMAGE_SIZE)
+                .precision(Precision.INEXACT)
+                .scale(Scale.FIT)
                 .memoryCachePolicy(CachePolicy.ENABLED)
                 .diskCachePolicy(CachePolicy.ENABLED)
                 .crossfade(false)
@@ -263,13 +293,14 @@ fun NewspaperReaderView(
             .testTag("newspaper_reader_root")
     ) {
         // Unified Clipped Full-Width Zoomable, Draggable & Live-Carousel Canvas
+        val deskGapColor = MaterialTheme.colorScheme.background
         BoxWithConstraints(
             modifier = Modifier
                 .fillMaxWidth()
                 .weight(1f)
                 .clipToBounds()
                 .background(
-                    if (abs(carouselOffsetPx) > 0.5f) CarouselDeskGapColor else NewsprintWhite
+                    if (abs(carouselOffsetPx) > 0.5f) deskGapColor else NewsprintWhite
                 )
                 .testTag("newspaper_reader_canvas"),
             contentAlignment = Alignment.TopCenter
@@ -895,7 +926,8 @@ fun NewspaperReaderView(
             )
         } else {
             ReadEditionBottomBar(
-                isCached = cachedPdfFile != null,
+                isCached = isEditionSaved,
+                hasPdf = edition.hasPdf,
                 downloadProgress = downloadProgress,
                 onButtonClick = onOpenPaper
             )

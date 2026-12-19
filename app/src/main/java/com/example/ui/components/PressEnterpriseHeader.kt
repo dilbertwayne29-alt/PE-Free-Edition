@@ -22,6 +22,7 @@ import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.automirrored.filled.KeyboardArrowLeft
 import androidx.compose.material.icons.automirrored.filled.KeyboardArrowRight
 import androidx.compose.material.icons.filled.CalendarMonth
+import androidx.compose.material.icons.outlined.Settings
 import androidx.compose.material3.HorizontalDivider
 import androidx.compose.material3.Icon
 import androidx.compose.material3.MaterialTheme
@@ -35,13 +36,17 @@ import androidx.compose.ui.text.PlatformTextStyle
 import androidx.compose.ui.text.SpanStyle
 import androidx.compose.ui.text.TextStyle
 import androidx.compose.ui.text.buildAnnotatedString
+import androidx.compose.ui.text.font.FontSynthesis
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.style.TextAlign
+import androidx.compose.ui.text.style.TextGeometricTransform
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.text.withStyle
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
 import com.example.data.model.EditionDate
+import com.example.ui.theme.LocalIsDarkTheme
+import com.example.ui.theme.NewsprintCream
 import com.example.ui.theme.PlayfairFontFamily
 import com.example.ui.theme.PlusJakartaFontFamily
 
@@ -63,10 +68,13 @@ fun PressEnterpriseHeader(
     onNextDay: () -> Unit,
     onExitReadingMode: () -> Unit,
     onOpenDatePicker: () -> Unit,
+    onOpenSettings: () -> Unit,
     modifier: Modifier = Modifier
 ) {
+    val isDarkTheme = LocalIsDarkTheme.current
     val activeInk = MaterialTheme.colorScheme.onSurface
     val disabledInk = activeInk.copy(alpha = 0.28f)
+    val calendarIconTint = if (isDarkTheme) NewsprintCream else MaterialTheme.colorScheme.primary
 
     Surface(
         modifier = modifier
@@ -79,12 +87,45 @@ fun PressEnterpriseHeader(
                 .fillMaxWidth()
                 .windowInsetsPadding(WindowInsets.statusBars)
         ) {
+            // Compact 52.dp bar: masthead flush at top center, Settings gear at upper right,
+            // and Prev/Back | Date | Next cleanly anchored along the bottom row.
             Box(
                 modifier = Modifier
                     .fillMaxWidth()
                     .height(EditorialBarDimensions.TopContentHeight)
             ) {
-                // Bottom-aligned symmetrical controls row
+                Text(
+                    text = buildAnnotatedString {
+                        withStyle(SpanStyle(fontSize = 21.5.sp, fontWeight = FontWeight.Bold)) {
+                            append("P")
+                        }
+                        withStyle(SpanStyle(fontSize = 18.sp, fontWeight = FontWeight.Bold)) {
+                            append("RESS ")
+                        }
+                        withStyle(SpanStyle(fontSize = 21.5.sp, fontWeight = FontWeight.Bold)) {
+                            append("E")
+                        }
+                        withStyle(SpanStyle(fontSize = 18.sp, fontWeight = FontWeight.Bold)) {
+                            append("NTERPRISE")
+                        }
+                    },
+                    style = TextStyle(
+                        fontFamily = PlayfairFontFamily,
+                        fontWeight = FontWeight.Bold,
+                        fontSynthesis = FontSynthesis.All,
+                        color = MaterialTheme.colorScheme.tertiary,
+                        letterSpacing = 0.25.sp,
+                        lineHeight = 22.sp,
+                        textAlign = TextAlign.Center,
+                        textGeometricTransform = TextGeometricTransform(scaleX = 0.92f),
+                        platformStyle = PlatformTextStyle(includeFontPadding = false)
+                    ),
+                    maxLines = 1,
+                    modifier = Modifier
+                        .align(Alignment.TopCenter)
+                        .padding(top = 1.dp, start = 36.dp, end = 36.dp)
+                )
+
                 Row(
                     modifier = Modifier.fillMaxSize(),
                     verticalAlignment = Alignment.Bottom
@@ -97,11 +138,11 @@ fun PressEnterpriseHeader(
                     Box(
                         modifier = Modifier
                             .fillMaxHeight()
-                            .widthIn(min = 64.dp)
+                            .widthIn(min = 68.dp)
                             .clickable(enabled = leftEnabled) {
                                 if (isViewingPaper) onExitReadingMode() else onPrevDay()
                             }
-                            .padding(start = 6.dp, end = 8.dp, bottom = 6.dp)
+                            .padding(start = 6.dp, end = 10.dp, bottom = 5.dp)
                             .testTag(if (isViewingPaper) "nav_exit_reading_btn" else "nav_prev_day_btn"),
                         contentAlignment = Alignment.BottomStart
                     ) {
@@ -112,7 +153,7 @@ fun PressEnterpriseHeader(
                                 tint = leftTint,
                                 modifier = Modifier.size(18.dp)
                             )
-                            Spacer(modifier = Modifier.width(2.dp))
+                            Spacer(modifier = Modifier.width(1.dp))
                             Text(
                                 text = leftLabel,
                                 style = TextStyle(
@@ -127,13 +168,13 @@ fun PressEnterpriseHeader(
                         }
                     }
 
-                    // Center: Edition Date below "PRESS ENTERPRISE"
+                    // Center: Edition Date
                     Box(
                         modifier = Modifier
                             .weight(1f)
                             .fillMaxHeight()
                             .clickable { onOpenDatePicker() }
-                            .padding(horizontal = 4.dp, vertical = 6.dp)
+                            .padding(start = 4.dp, end = 4.dp, bottom = 5.dp)
                             .testTag("nav_open_date_picker_btn"),
                         contentAlignment = Alignment.BottomCenter
                     ) {
@@ -144,10 +185,10 @@ fun PressEnterpriseHeader(
                             Icon(
                                 imageVector = Icons.Default.CalendarMonth,
                                 contentDescription = "Pick Date",
-                                tint = MaterialTheme.colorScheme.primary,
+                                tint = calendarIconTint,
                                 modifier = Modifier.size(13.dp)
                             )
-                            Spacer(modifier = Modifier.width(4.dp))
+                            Spacer(modifier = Modifier.width(5.dp))
                             Text(
                                 text = currentDate.formatShortDisplay(),
                                 style = TextStyle(
@@ -163,73 +204,67 @@ fun PressEnterpriseHeader(
                         }
                     }
 
-                    // Right: Next Day (dimmed & untappable while reading an edition or on the most current edition)
+                    // Right: Upper-right Settings gear cleanly separated above Next Day
                     val rightEnabled = !isViewingPaper && canGoNext
                     val nextTint = if (rightEnabled) activeInk else disabledInk
-                    Box(
+                    Column(
                         modifier = Modifier
                             .fillMaxHeight()
-                            .widthIn(min = 64.dp)
-                            .clickable(enabled = rightEnabled) { onNextDay() }
-                            .padding(start = 8.dp, end = 6.dp, bottom = 6.dp)
-                            .testTag("nav_next_day_btn"),
-                        contentAlignment = Alignment.BottomEnd
+                            .widthIn(min = 68.dp),
+                        horizontalAlignment = Alignment.End
                     ) {
-                        Row(verticalAlignment = Alignment.CenterVertically) {
-                            Text(
-                                text = "Next",
-                                style = TextStyle(
-                                    fontFamily = PlusJakartaFontFamily,
-                                    fontSize = 13.sp,
-                                    fontWeight = FontWeight.Medium,
-                                    color = nextTint,
-                                    platformStyle = PlatformTextStyle(includeFontPadding = false)
-                                ),
-                                maxLines = 1
-                            )
-                            Spacer(modifier = Modifier.width(2.dp))
+                        Box(
+                            modifier = Modifier
+                                .weight(1f)
+                                .widthIn(min = 52.dp)
+                                .clickable { onOpenSettings() }
+                                .padding(start = 12.dp, end = 10.dp, top = 3.dp)
+                                .testTag("nav_settings_btn"),
+                            contentAlignment = Alignment.TopEnd
+                        ) {
                             Icon(
-                                imageVector = Icons.AutoMirrored.Filled.KeyboardArrowRight,
-                                contentDescription = "Next Day",
-                                tint = nextTint,
+                                imageVector = Icons.Outlined.Settings,
+                                contentDescription = "Settings",
+                                tint = activeInk.copy(alpha = 0.92f),
                                 modifier = Modifier.size(18.dp)
                             )
                         }
+
+                        Box(
+                            modifier = Modifier
+                                .weight(1f)
+                                .widthIn(min = 68.dp)
+                                .clickable(enabled = rightEnabled) { onNextDay() }
+                                .padding(start = 10.dp, end = 6.dp, bottom = 5.dp)
+                                .testTag("nav_next_day_btn"),
+                            contentAlignment = Alignment.BottomEnd
+                        ) {
+                            Row(verticalAlignment = Alignment.CenterVertically) {
+                                Text(
+                                    text = "Next",
+                                    style = TextStyle(
+                                        fontFamily = PlusJakartaFontFamily,
+                                        fontSize = 13.sp,
+                                        fontWeight = FontWeight.Medium,
+                                        color = nextTint,
+                                        platformStyle = PlatformTextStyle(includeFontPadding = false)
+                                    ),
+                                    maxLines = 1
+                                )
+                                Spacer(modifier = Modifier.width(1.dp))
+                                Icon(
+                                    imageVector = Icons.AutoMirrored.Filled.KeyboardArrowRight,
+                                    contentDescription = "Next Day",
+                                    tint = nextTint,
+                                    modifier = Modifier.size(18.dp)
+                                )
+                            }
+                        }
                     }
                 }
-
-                // Topmost & centered masthead flush under status bar
-                Text(
-                    text = buildAnnotatedString {
-                        withStyle(SpanStyle(fontSize = 17.5.sp, fontWeight = FontWeight.Bold)) {
-                            append("P")
-                        }
-                        withStyle(SpanStyle(fontSize = 13.sp, fontWeight = FontWeight.Bold)) {
-                            append("RESS ")
-                        }
-                        withStyle(SpanStyle(fontSize = 17.5.sp, fontWeight = FontWeight.Bold)) {
-                            append("E")
-                        }
-                        withStyle(SpanStyle(fontSize = 13.sp, fontWeight = FontWeight.Bold)) {
-                            append("NTERPRISE")
-                        }
-                    },
-                    style = TextStyle(
-                        fontFamily = PlayfairFontFamily,
-                        color = activeInk,
-                        letterSpacing = 0.2.sp,
-                        lineHeight = 18.sp,
-                        textAlign = TextAlign.Center,
-                        platformStyle = PlatformTextStyle(includeFontPadding = false)
-                    ),
-                    maxLines = 1,
-                    modifier = Modifier
-                        .align(Alignment.TopCenter)
-                        .padding(horizontal = 24.dp)
-                )
             }
 
-            // Bottom divider + red/burgundy rule
+            // Bottom divider + editorial burgundy rule
             HorizontalDivider(
                 thickness = EditorialBarDimensions.TopDividerThickness,
                 color = MaterialTheme.colorScheme.outline.copy(alpha = 0.7f)

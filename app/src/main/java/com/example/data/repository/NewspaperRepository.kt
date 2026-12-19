@@ -6,10 +6,17 @@ import android.os.ParcelFileDescriptor
 import coil.Coil
 import coil.request.CachePolicy
 import coil.request.ImageRequest
+import coil.size.Precision
+import coil.size.Scale
 import coil.size.Size
 import com.example.PEDashApplication
 import com.example.data.model.EditionDate
 import com.example.data.model.EditionInfo
+import com.example.data.prefs.AppPreferences
+import com.example.data.prefs.UserSettings
+import com.example.data.storage.PdfStorageManager
+import com.example.data.storage.StorageStats
+import com.example.ui.components.PdfPageRenderCache
 import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.Job
@@ -51,13 +58,29 @@ class NewspaperRepository(private val context: Context) {
         (context.applicationContext as? PEDashApplication)?.okHttpClient ?: OkHttpClient()
 
     private val prefs = context.getSharedPreferences("pe_desk_archive_prefs", Context.MODE_PRIVATE)
+    private val userPreferences = AppPreferences(context)
+    private val pdfStorageManager = PdfStorageManager(context)
 
-    private val pdfCacheDir = File(context.cacheDir, "pdf_editions").apply {
-        if (!exists()) mkdirs()
-    }
+    private val pdfCacheDir = pdfStorageManager.localWorkingDir
 
     private val editionInfoCache = ConcurrentHashMap<String, EditionInfo>()
     private val monthUnavailableCache = ConcurrentHashMap<String, Set<String>>()
+
+    fun loadUserSettings(): UserSettings = userPreferences.loadSettings()
+
+    fun getStorageStats(): StorageStats = pdfStorageManager.computeStorageStats(userPreferences.loadSettings())
+
+    suspend fun clearTemporaryCache(): StorageStats = withContext(Dispatchers.IO) {
+        PdfPageRenderCache.clear()
+        pdfStorageManager.clearLocalWorkingCache()
+        try {
+            val imageLoader = Coil.imageLoader(context)
+            imageLoader.memoryCache?.clear()
+            imageLoader.diskCache?.clear()
+        } catch (_: Exception) {
+        }
+        pdfStorageManager.computeStorageStats(userPreferences.loadSettings())
+    }
 
     fun getCachedEditionInfo(date: EditionDate): EditionInfo? {
         return editionInfoCache[date.dateKey]
@@ -185,9 +208,9 @@ class NewspaperRepository(private val context: Context) {
             val semaphore = Semaphore(permits = 8)
             var earliestHitMonth: Pair<Int, Int>? = null
 
-            // Phase 1: Walk backward from Nov 2012 in 4-month batches until 2 consecutive empty months
+            // Phase 1: Walk backward from Oct 2012 in 4-month batches until 2 consecutive empty months
             var cursorYear = 2012
-            var cursorMonth = 11
+            var cursorMonth = 10
             var consecutiveEmpty = 0
             while (cursorYear >= 2000) {
                 val batch = ArrayList<Pair<Int, Int>>(4)
@@ -303,7 +326,7 @@ class NewspaperRepository(private val context: Context) {
         val existingInfo = if (forceRefresh) null else editionInfoCache[date.dateKey]
 
         if (cachedPdf != null) {
-            if (existingInfo != null && existingInfo.isAvailable && existingInfo.pageCount > 0) {
+            if (existingInfo != null && existingInfo.isAvailable && existingInfo.pageCount > 0 && existingInfo.hasPdf) {
                 return@withContext existingInfo
             }
             val info = EditionInfo(
@@ -311,7 +334,8 @@ class NewspaperRepository(private val context: Context) {
                 isAvailable = true,
                 pageCount = readPdfPageCount(cachedPdf),
                 pdfSize = cachedPdf.length(),
-                frontPageUrl = frontPageUrl
+                frontPageUrl = frontPageUrl,
+                hasPdf = true
             )
             editionInfoCache[date.dateKey] = info
             return@withContext info
@@ -336,6 +360,7 @@ class NewspaperRepository(private val context: Context) {
                     pageCount = 0,
                     pdfSize = 0L,
                     frontPageUrl = frontPageUrl,
+                    hasPdf = false,
                     errorMessage = "No edition found for ${date.formatShortDisplay()}."
                 )
                 // Never permanently negative-cache recent/today dates that may still be released shortly
@@ -346,21 +371,70 @@ class NewspaperRepository(private val context: Context) {
                 return@coroutineScope errorInfo
             }
 
+            val pdfAvailable = pdfResult.exists || !pdfResult.definitive
             val availableInfo = EditionInfo(
                 date = date,
                 isAvailable = true,
                 pageCount = 0,
                 pdfSize = pdfResult.contentLength,
-                frontPageUrl = frontPageUrl
+                frontPageUrl = frontPageUrl,
+                hasPdf = pdfAvailable
             )
-            editionInfoCache[date.dateKey] = availableInfo
+
+            // Front JPG typically lands ~20 min before the PDF on the evening before release;
+            // avoid permanently caching hasPdf=false on recent/tonight editions so Download picks up the PDF once uploaded.
+            val recentCutoff = EditionDate.today().plusDays(-2)
+            if (pdfAvailable || date.isBefore(recentCutoff)) {
+                editionInfoCache[date.dateKey] = availableInfo
+            }
             availableInfo
         }
     }
 
     /**
-     * Prefetches edition availability metadata and caches the low-res front page JPG
-     * into Coil's memory and disk cache so stepping forward/backward has zero delay.
+     * Discovers the total page count for rare JPG-only editions (e.g. 2023-01-01 where the
+     * stitched PDF was never uploaded) using a fast exponential + binary HEAD probe.
+     */
+    suspend fun discoverImagePageCount(date: EditionDate): Int = withContext(Dispatchers.IO) {
+        val cached = editionInfoCache[date.dateKey]
+        if (cached != null && !cached.hasPdf && cached.pageCount > 0) {
+            return@withContext cached.pageCount
+        }
+
+        if (!checkUrlHead(date.toPageImageUrl(1)).exists) {
+            return@withContext 1
+        }
+
+        var low = 1
+        var high = 2
+        while (high <= 128 && checkUrlHead(date.toPageImageUrl(high)).exists) {
+            low = high
+            high *= 2
+        }
+
+        var left = low + 1
+        var right = high - 1
+        var best = low
+        while (left <= right) {
+            val mid = (left + right) ushr 1
+            if (checkUrlHead(date.toPageImageUrl(mid)).exists) {
+                best = mid
+                left = mid + 1
+            } else {
+                right = mid - 1
+            }
+        }
+
+        editionInfoCache[date.dateKey]?.let { existing ->
+            editionInfoCache[date.dateKey] = existing.copy(pageCount = best)
+        }
+        best
+    }
+
+    /**
+     * Prefetches edition availability metadata and caches the front page JPG
+     * into Coil's memory and disk cache with a bounded max decode size so rare
+     * mislabeled 3600x6600 "300W" JPEGs never OOM-crash the device.
      */
     suspend fun prefetchEditionPreview(
         date: EditionDate,
@@ -373,7 +447,9 @@ class NewspaperRepository(private val context: Context) {
             if (info.isAvailable && getCachedPdf(date) == null) {
                 val request = ImageRequest.Builder(context)
                     .data(info.frontPageUrl)
-                    .size(Size.ORIGINAL)
+                    .size(PREVIEW_MAX_IMAGE_SIZE)
+                    .precision(Precision.INEXACT)
+                    .scale(Scale.FIT)
                     .memoryCachePolicy(CachePolicy.ENABLED)
                     .diskCachePolicy(CachePolicy.ENABLED)
                     .build()
@@ -405,6 +481,14 @@ class NewspaperRepository(private val context: Context) {
         val lastDayOfMonth = EditionDate(year, month, daysInMonth)
         val safeHistoricalCutoff = EditionDate.today().plusDays(-2)
         val isHistoricalMonth = lastDayOfMonth.isBefore(safeHistoricalCutoff)
+
+        // 0. Fast path: live archive audit confirmed zero missing days from Oct 12, 2012 through Dec 31, 2024
+        if (year in 2012..2024 && (year > 2012 || month >= 10)) {
+            return@withContext MonthAvailabilityResult(
+                unavailableDateKeys = emptySet(),
+                availableDateKeys = emptySet()
+            )
+        }
 
         // 1. Fast path: memory cache
         monthUnavailableCache[monthKey]?.let { cachedUnavailable ->
@@ -533,23 +617,15 @@ class NewspaperRepository(private val context: Context) {
     }
 
     fun getCachedPdf(date: EditionDate): File? {
-        val targetFile = File(pdfCacheDir, "PE-${date.dateKey}.pdf")
-        return if (targetFile.exists() && targetFile.length() > 50_000) targetFile else null
+        return pdfStorageManager.getLocalWorkingPdf(date)
+    }
+
+    suspend fun getOrRestoreSavedPdf(date: EditionDate): File? = withContext(Dispatchers.IO) {
+        pdfStorageManager.getOrRestorePdf(date, userPreferences.loadSettings())
     }
 
     fun getAllCachedPdfDateKeys(): Set<String> {
-        val files = pdfCacheDir.listFiles() ?: return emptySet()
-        val result = HashSet<String>(files.size)
-        for (file in files) {
-            val name = file.name
-            if (name.startsWith("PE-") && name.endsWith(".pdf") && file.length() > 50_000) {
-                val key = name.removePrefix("PE-").removeSuffix(".pdf")
-                if (key.length == 8) {
-                    result.add(key)
-                }
-            }
-        }
-        return result
+        return pdfStorageManager.getAllAvailableDateKeys(userPreferences.loadSettings())
     }
 
     fun readPdfPageCount(pdfFile: File): Int {
@@ -573,9 +649,11 @@ class NewspaperRepository(private val context: Context) {
         date: EditionDate,
         onProgress: (Float) -> Unit
     ): CachedEditionResult = withContext(Dispatchers.IO) {
-        val targetFile = File(pdfCacheDir, "PE-${date.dateKey}.pdf")
+        val settings = userPreferences.loadSettings()
+        val existingRestored = pdfStorageManager.getOrRestorePdf(date, settings)
+        val targetFile = existingRestored ?: File(pdfCacheDir, "PE-${date.dateKey}.pdf")
 
-        if (!targetFile.exists() || targetFile.length() <= 50_000) {
+        if (existingRestored == null && (!targetFile.exists() || targetFile.length() <= 50_000)) {
             val tempFile = File(pdfCacheDir, "PE-${date.dateKey}.tmp")
             val request = Request.Builder()
                 .url(date.toPdfUrl())
@@ -618,9 +696,14 @@ class NewspaperRepository(private val context: Context) {
                     }
                 }
                 currentCoroutineContext().ensureActive()
+                if (!hasValidPdfHeader(tempFile)) {
+                    throw Exception("Downloaded file is not a valid PDF")
+                }
                 if (!tempFile.renameTo(targetFile)) {
                     throw Exception("Could not finalize cached PDF file")
                 }
+                // Persist a copy in the user's configured folder (Downloads/PE Desk or custom SAF folder)
+                pdfStorageManager.savePdfToUserDirectory(targetFile, date, settings)
             } catch (t: Throwable) {
                 if (tempFile.exists()) {
                     tempFile.delete()
@@ -643,7 +726,8 @@ class NewspaperRepository(private val context: Context) {
             isAvailable = true,
             pageCount = pageCount,
             pdfSize = targetFile.length(),
-            frontPageUrl = date.toPageImageUrl(1)
+            frontPageUrl = date.toPageImageUrl(1),
+            hasPdf = true
         )
         editionInfoCache[date.dateKey] = updatedInfo
         onProgress(1f)
@@ -654,7 +738,28 @@ class NewspaperRepository(private val context: Context) {
         )
     }
 
+    private fun hasValidPdfHeader(file: File): Boolean {
+        if (!file.exists() || file.length() < 50_000L) return false
+        return try {
+            val header = ByteArray(4)
+            file.inputStream().use { input ->
+                if (input.read(header) < 4) return false
+            }
+            header[0] == '%'.code.toByte() &&
+                header[1] == 'P'.code.toByte() &&
+                header[2] == 'D'.code.toByte() &&
+                header[3] == 'F'.code.toByte()
+        } catch (_: Exception) {
+            false
+        }
+    }
+
     companion object {
+        // Safe bounded decode size for S3 page previews:
+        // keeps normal 300x550 JPEGs untouched (no upscaling) while safely subsampling
+        // the 23 archive dates whose "-300W.jpg" is actually a 3600x6600 (~95 MB raw) JPEG.
+        val PREVIEW_MAX_IMAGE_SIZE = Size(1200, 2200)
+
         private const val PREF_EARLIEST_DATE_KEY = "earliest_available_date_key_v2"
         private const val PREF_UNAVAILABLE_MONTH_PREFIX = "unavailable_month_v2_"
     }

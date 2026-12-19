@@ -25,6 +25,7 @@ import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.automirrored.filled.KeyboardArrowLeft
 import androidx.compose.material.icons.automirrored.filled.KeyboardArrowRight
 import androidx.compose.material.icons.filled.ArrowDropDown
+import androidx.compose.material3.ButtonDefaults
 import androidx.compose.material3.HorizontalDivider
 import androidx.compose.material3.Icon
 import androidx.compose.material3.IconButton
@@ -50,6 +51,9 @@ import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
 import androidx.compose.ui.window.Dialog
 import com.example.data.model.EditionDate
+import com.example.ui.theme.InkBlack
+import com.example.ui.theme.LocalIsDarkTheme
+import com.example.ui.theme.NewsprintCream
 import com.example.ui.theme.PlayfairFontFamily
 import com.example.ui.theme.PlusJakartaFontFamily
 import java.text.SimpleDateFormat
@@ -113,7 +117,10 @@ fun DatePickerModal(
         }
     }
 
-    val primaryColor = MaterialTheme.colorScheme.primary
+    val isDarkTheme = LocalIsDarkTheme.current
+    val primaryColor = if (isDarkTheme) NewsprintCream else MaterialTheme.colorScheme.primary
+    val onAccentColor = if (isDarkTheme) InkBlack else Color.White
+    val darkerOutlineColor = MaterialTheme.colorScheme.onPrimaryContainer
     val onSurface = MaterialTheme.colorScheme.onSurface
     val onSurfaceVariant = MaterialTheme.colorScheme.onSurfaceVariant
 
@@ -320,6 +327,17 @@ fun DatePickerModal(
                                         .background(
                                             if (isCurrentYear) primaryColor else Color.Transparent
                                         )
+                                        .then(
+                                            if (isCurrentYear) {
+                                                Modifier.border(
+                                                    1.5.dp,
+                                                    darkerOutlineColor,
+                                                    RoundedCornerShape(24.dp)
+                                                )
+                                            } else {
+                                                Modifier
+                                            }
+                                        )
                                         .clickable {
                                             displayedYear = year
                                             // Keep displayedMonth inside valid bounds for edge years
@@ -338,7 +356,7 @@ fun DatePickerModal(
                                         fontFamily = PlusJakartaFontFamily,
                                         fontSize = 14.sp,
                                         fontWeight = if (isCurrentYear) FontWeight.Bold else FontWeight.Medium,
-                                        color = if (isCurrentYear) Color.White else onSurface
+                                        color = if (isCurrentYear) onAccentColor else onSurface
                                     )
                                 }
                             }
@@ -386,6 +404,17 @@ fun DatePickerModal(
                                                 .background(
                                                     if (isCurrentMonth) primaryColor else Color.Transparent
                                                 )
+                                                .then(
+                                                    if (isCurrentMonth) {
+                                                        Modifier.border(
+                                                            1.5.dp,
+                                                            darkerOutlineColor,
+                                                            RoundedCornerShape(24.dp)
+                                                        )
+                                                    } else {
+                                                        Modifier
+                                                    }
+                                                )
                                                 .clickable(enabled = isSelectable) {
                                                     displayedMonth = monthNumber
                                                     viewMode = DatePickerViewMode.DayGrid
@@ -400,7 +429,7 @@ fun DatePickerModal(
                                                 fontWeight = if (isCurrentMonth) FontWeight.Bold else FontWeight.Medium,
                                                 color = when {
                                                     !isSelectable -> onSurface.copy(alpha = 0.25f)
-                                                    isCurrentMonth -> Color.White
+                                                    isCurrentMonth -> onAccentColor
                                                     else -> onSurface
                                                 }
                                             )
@@ -480,7 +509,9 @@ fun DatePickerModal(
                                             isSelected = isSelected,
                                             isCached = isCached,
                                             isLatest = isLatest,
+                                            isDarkTheme = isDarkTheme,
                                             primaryColor = primaryColor,
+                                            onAccentColor = onAccentColor,
                                             onSurface = onSurface,
                                             onClick = { selectedDate = cellDate },
                                             modifier = Modifier.weight(1f)
@@ -551,6 +582,7 @@ fun DatePickerModal(
                     Row(verticalAlignment = Alignment.CenterVertically) {
                         TextButton(
                             onClick = onDismiss,
+                            colors = ButtonDefaults.textButtonColors(contentColor = primaryColor),
                             contentPadding = PaddingValues(horizontal = 10.dp, vertical = 6.dp),
                             modifier = Modifier.testTag("date_picker_cancel_button")
                         ) {
@@ -570,6 +602,10 @@ fun DatePickerModal(
                                 onDismiss()
                             },
                             enabled = canConfirmSelected,
+                            colors = ButtonDefaults.textButtonColors(
+                                contentColor = primaryColor,
+                                disabledContentColor = primaryColor.copy(alpha = 0.35f)
+                            ),
                             contentPadding = PaddingValues(horizontal = 10.dp, vertical = 6.dp),
                             modifier = Modifier.testTag("date_picker_confirm_button")
                         ) {
@@ -592,7 +628,9 @@ private fun CalendarDayCell(
     isSelected: Boolean,
     isCached: Boolean,
     isLatest: Boolean,
+    isDarkTheme: Boolean,
     primaryColor: Color,
+    onAccentColor: Color,
     onSurface: Color,
     onClick: () -> Unit,
     modifier: Modifier = Modifier
@@ -605,11 +643,13 @@ private fun CalendarDayCell(
             .testTag("calendar_day_$dayNumber"),
         contentAlignment = Alignment.Center
     ) {
+        val darkerOutlineColor = MaterialTheme.colorScheme.onPrimaryContainer
         val circleModifier = if (isSelected) {
             Modifier
                 .size(34.dp)
                 .clip(CircleShape)
                 .background(primaryColor)
+                .border(1.5.dp, darkerOutlineColor, CircleShape)
         } else {
             Modifier
                 .size(34.dp)
@@ -637,8 +677,8 @@ private fun CalendarDayCell(
 
         val textColor = when {
             !isSelectable -> onSurface.copy(alpha = animatedAlpha)
-            isSelected && isCached -> CachedGreenFill
-            isSelected -> Color.White
+            isSelected && isCached -> if (isDarkTheme) CachedGreenInk else CachedGreenFill
+            isSelected -> onAccentColor
             isCached -> CachedGreenInk
             isLatest -> primaryColor
             else -> onSurface.copy(alpha = animatedAlpha)
