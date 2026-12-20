@@ -20,6 +20,7 @@ import java.text.SimpleDateFormat
 import java.util.Date
 import java.util.Locale
 import java.util.TimeZone
+import java.util.concurrent.TimeUnit
 import kotlin.coroutines.coroutineContext
 
 data class GitHubReleaseInfo(
@@ -82,8 +83,14 @@ sealed interface ApkDownloadState {
  */
 class GitHubUpdateChecker(
     private val context: Context,
-    private val okHttpClient: OkHttpClient
+    private val okHttpClient: OkHttpClient = createDefaultClient()
 ) {
+
+    private val downloadClient: OkHttpClient by lazy {
+        okHttpClient.newBuilder()
+            .readTimeout(120, TimeUnit.SECONDS)
+            .build()
+    }
 
     suspend fun checkLatestRelease(rawRepoInput: String): UpdateCheckState = withContext(Dispatchers.IO) {
         val parsed = parseGitHubOwnerRepo(rawRepoInput)
@@ -130,7 +137,9 @@ class GitHubUpdateChecker(
                     installedAtMillis = installedAtMillis
                 )
             }
-        } catch (e: Exception) {
+        } catch (ce: CancellationException) {
+            throw ce
+        } catch (_: Exception) {
             UpdateCheckState.Error(
                 "Could not reach GitHub. Check your connection and try again."
             )
@@ -171,7 +180,7 @@ class GitHubUpdateChecker(
                 .get()
                 .build()
 
-            okHttpClient.newCall(request).execute().use { response ->
+            downloadClient.newCall(request).execute().use { response ->
                 if (response.code !in 200..299) {
                     return@withContext ApkDownloadState.Failed(
                         "Download failed (HTTP ${response.code}). You can open the release on GitHub instead."
@@ -479,18 +488,30 @@ class GitHubUpdateChecker(
             )
         }
 
+        fun createDefaultClient(): OkHttpClient {
+            return OkHttpClient.Builder()
+                .connectTimeout(15, TimeUnit.SECONDS)
+                .readTimeout(25, TimeUnit.SECONDS)
+                .build()
+        }
+
         fun parseIso8601Millis(iso: String?): Long? {
             if (iso.isNullOrBlank()) return null
+            val trimmed = iso.trim()
+            val normalized = Regex("""([+-]\d{2}):(\d{2})$""").replace(trimmed, "$1$2")
             val patterns = listOf(
                 "yyyy-MM-dd'T'HH:mm:ss'Z'",
-                "yyyy-MM-dd'T'HH:mm:ss.SSS'Z'"
+                "yyyy-MM-dd'T'HH:mm:ss.SSS'Z'",
+                "yyyy-MM-dd'T'HH:mm:ssZ",
+                "yyyy-MM-dd'T'HH:mm:ss.SSSZ"
             )
             for (pattern in patterns) {
                 try {
                     val sdf = SimpleDateFormat(pattern, Locale.US).apply {
                         timeZone = TimeZone.getTimeZone("UTC")
+                        isLenient = false
                     }
-                    val parsed = sdf.parse(iso.trim())
+                    val parsed = sdf.parse(normalized)
                     if (parsed != null) return parsed.time
                 } catch (_: Exception) {
                 }

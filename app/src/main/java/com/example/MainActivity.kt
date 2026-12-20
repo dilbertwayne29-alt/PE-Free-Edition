@@ -495,43 +495,8 @@ fun PEDeskApp(viewModel: NewspaperViewModel) {
         )
     }
 
-    if (showSettings) {
-        SettingsScreen(
-            settings = userSettings,
-            storageStats = storageStats,
-            updateCheckState = updateCheckState,
-            apkDownloadState = apkDownloadState,
-            ocrModelState = ocrModelState,
-            isCheckingEmbeddedText = isCheckingEmbeddedText,
-            embeddedTextReport = embeddedTextReport,
-            onSelectThemeMode = { mode -> viewModel.setThemeMode(mode) },
-            onToggleWifiOnlyDownloads = { enabled -> viewModel.setWifiOnlyDownloads(enabled) },
-            onToggleRememberLastPage = { enabled -> viewModel.setRememberLastPagePerEdition(enabled) },
-            onPickDownloadFolder = {
-                folderPickerLauncher.launch(viewModel.getDefaultDownloadsInitialUri())
-            },
-            onResetDownloadFolder = { viewModel.resetDownloadFolderToDefault() },
-            onClearTemporaryCache = { viewModel.clearTemporaryCache() },
-            onDownloadOcrModel = { viewModel.downloadOcrModel() },
-            onCheckEmbeddedText = { viewModel.checkDownloadedPdfsForEmbeddedText() },
-            onGitHubRepoChange = { repo -> viewModel.setGitHubRepo(repo) },
-            onCheckForUpdates = { repo -> viewModel.checkForGitHubUpdates(repo) },
-            onDownloadAndInstallUpdate = { release -> viewModel.downloadAndInstallUpdate(release) },
-            onCancelUpdateDownload = { viewModel.cancelApkDownload() },
-            onInstallDownloadedApk = { apkFile -> viewModel.installDownloadedApk(apkFile) },
-            onOpenExternalUrl = { url -> openExternalUrl(url) },
-            onLogoTap = {
-                if (viewModel.onAboutLogoTapped()) {
-                    showSettings = false
-                }
-            },
-            onBack = { showSettings = false }
-        )
-        return
-    }
-
     val cellularPromptDates = pendingCellularDownloadDates
-    if (cellularPromptDates.isNotEmpty()) {
+    if (!showSettings && cellularPromptDates.isNotEmpty()) {
         val dialogAccent = if (LocalIsDarkTheme.current) NewsprintCream else MaterialTheme.colorScheme.primary
         val promptMessage = if (cellularPromptDates.size == 1) {
             "You're currently on mobile data. Full ${cellularPromptDates.first().formatCompactDisplay()} editions are typically 15–25 MB. Download this edition anyway?"
@@ -603,8 +568,9 @@ fun PEDeskApp(viewModel: NewspaperViewModel) {
         )
     }
 
+    Box(modifier = Modifier.fillMaxSize()) {
     FloppyHotDogHost(
-        enabled = isHotDogEasterEggEnabled,
+        enabled = isHotDogEasterEggEnabled && !showSettings,
         modifier = Modifier.fillMaxSize()
     ) {
         Box(
@@ -792,5 +758,45 @@ fun PEDeskApp(viewModel: NewspaperViewModel) {
             }
         }
         }
+    }
+
+    if (showSettings) {
+        Surface(
+            color = MaterialTheme.colorScheme.background,
+            modifier = Modifier.fillMaxSize()
+        ) {
+            SettingsScreen(
+                settings = userSettings,
+                storageStats = storageStats,
+                updateCheckState = updateCheckState,
+                apkDownloadState = apkDownloadState,
+                ocrModelState = ocrModelState,
+                isCheckingEmbeddedText = isCheckingEmbeddedText,
+                embeddedTextReport = embeddedTextReport,
+                onSelectThemeMode = { mode -> viewModel.setThemeMode(mode) },
+                onToggleWifiOnlyDownloads = { enabled -> viewModel.setWifiOnlyDownloads(enabled) },
+                onToggleRememberLastPage = { enabled -> viewModel.setRememberLastPagePerEdition(enabled) },
+                onPickDownloadFolder = {
+                    folderPickerLauncher.launch(viewModel.getDefaultDownloadsInitialUri())
+                },
+                onResetDownloadFolder = { viewModel.resetDownloadFolderToDefault() },
+                onClearTemporaryCache = { viewModel.clearTemporaryCache() },
+                onDownloadOcrModel = { viewModel.downloadOcrModel() },
+                onCheckEmbeddedText = { viewModel.checkDownloadedPdfsForEmbeddedText() },
+                onGitHubRepoChange = { repo -> viewModel.setGitHubRepo(repo) },
+                onCheckForUpdates = { repo -> viewModel.checkForGitHubUpdates(repo) },
+                onDownloadAndInstallUpdate = { release -> viewModel.downloadAndInstallUpdate(release) },
+                onCancelUpdateDownload = { viewModel.cancelApkDownload() },
+                onInstallDownloadedApk = { apkFile -> viewModel.installDownloadedApk(apkFile) },
+                onOpenExternalUrl = { url -> openExternalUrl(url) },
+                onLogoTap = {
+                    if (viewModel.onAboutLogoTapped()) {
+                        showSettings = false
+                    }
+                },
+                onBack = { showSettings = false }
+            )
+        }
+    }
     }
 }

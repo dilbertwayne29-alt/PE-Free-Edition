@@ -28,7 +28,6 @@ import com.example.data.update.ApkDownloadState
 import com.example.data.update.GitHubReleaseInfo
 import com.example.data.update.GitHubUpdateChecker
 import com.example.data.update.UpdateCheckState
-import okhttp3.OkHttpClient
 import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.Job
@@ -79,11 +78,9 @@ class NewspaperViewModel(application: Application) : AndroidViewModel(applicatio
 
     private val repository = NewspaperRepository(application)
     private val userPreferences = AppPreferences(application)
-    private val okHttpClient: OkHttpClient =
-        (application as? PEDashApplication)?.okHttpClient ?: OkHttpClient()
     private val workScope =
         (application as? PEDashApplication)?.appScope ?: viewModelScope
-    private val updateChecker = GitHubUpdateChecker(application, okHttpClient)
+    private val updateChecker = GitHubUpdateChecker(application)
     private val ocrDatabase = OcrSearchDatabase(application)
     private val ocrIndexer = OcrIndexer(ocrDatabase)
     private val ocrModelManager = OcrModelManager(application)
@@ -491,8 +488,11 @@ class NewspaperViewModel(application: Application) : AndroidViewModel(applicatio
         _isSearching.value = true
         searchJob = viewModelScope.launch {
             delay(140L)
+            val availableKeys = _cachedEditionDateKeys.value
             val results = withContext(Dispatchers.IO) {
-                ocrDatabase.search(trimmed)
+                ocrDatabase.search(trimmed).filter { item ->
+                    availableKeys.isEmpty() || availableKeys.contains(item.date.dateKey)
+                }
             }
             if (_searchQuery.value.trim() == trimmed) {
                 _searchResults.value = results
@@ -611,7 +611,8 @@ class NewspaperViewModel(application: Application) : AndroidViewModel(applicatio
                 while (ocrNeedsRescan.getAndSet(false)) {
                     val downloadedKeys = repository.getAllCachedPdfDateKeys()
                     _cachedEditionDateKeys.value = downloadedKeys
-                    ocrDatabase.removeEditionsNotIn(downloadedKeys)
+                    // Retain OCR index rows across SAF folder switches or temporary permission loss
+                    // so users don't lose previously indexed text; search results are filtered live.
 
                     val totalDownloaded = downloadedKeys.size
                     lastTotalDownloaded = totalDownloaded
@@ -674,7 +675,10 @@ class NewspaperViewModel(application: Application) : AndroidViewModel(applicatio
                                 onPageIndexed = { _, _ ->
                                     val activeQuery = _searchQuery.value.trim()
                                     if (activeQuery.isNotEmpty()) {
-                                        val updatedResults = ocrDatabase.search(activeQuery)
+                                        val availableKeys = _cachedEditionDateKeys.value
+                                        val updatedResults = ocrDatabase.search(activeQuery).filter { item ->
+                                            availableKeys.isEmpty() || availableKeys.contains(item.date.dateKey)
+                                        }
                                         if (_searchQuery.value.trim() == activeQuery) {
                                             _searchResults.value = updatedResults
                                         }
@@ -692,7 +696,10 @@ class NewspaperViewModel(application: Application) : AndroidViewModel(applicatio
                             lastIndexedCount = indexedCount
                             val activeQuery = _searchQuery.value.trim()
                             if (activeQuery.isNotEmpty()) {
-                                val updatedResults = ocrDatabase.search(activeQuery)
+                                val availableKeys = _cachedEditionDateKeys.value
+                                val updatedResults = ocrDatabase.search(activeQuery).filter { item ->
+                                    availableKeys.isEmpty() || availableKeys.contains(item.date.dateKey)
+                                }
                                 if (_searchQuery.value.trim() == activeQuery) {
                                     _searchResults.value = updatedResults
                                 }
@@ -714,7 +721,8 @@ class NewspaperViewModel(application: Application) : AndroidViewModel(applicatio
 
     fun clearTemporaryCache() {
         viewModelScope.launch(Dispatchers.IO) {
-            val updatedStats = repository.clearTemporaryCache()
+            val activeKeys = activeDownloadJobs.keys.toSet()
+            val updatedStats = repository.clearTemporaryCache(activeDownloadDateKeys = activeKeys)
             _storageStats.value = updatedStats
             _cachedEditionDateKeys.value = repository.getAllCachedPdfDateKeys()
             val currentSuccess = _uiState.value as? EditionUiState.Success
@@ -806,6 +814,7 @@ class NewspaperViewModel(application: Application) : AndroidViewModel(applicatio
         val latest = _latestAvailableDate.value
         if (newDate.isBefore(earliest) || newDate.isAfter(latest)) return
         if (_currentDate.value == newDate) return
+        _activePageHighlight.value = null
         _isViewingPaper.value = false
         _currentDate.value = newDate
         _currentPage.value = 1
@@ -835,6 +844,12 @@ class NewspaperViewModel(application: Application) : AndroidViewModel(applicatio
     fun selectPage(page: Int) {
         val maxPage = (uiState.value as? EditionUiState.Success)?.edition?.pageCount?.coerceAtLeast(1) ?: 1
         val clamped = page.coerceIn(1, maxPage)
+        if (_activePageHighlight.value?.let {
+                it.dateKey != _currentDate.value.dateKey || it.pageNumber != clamped
+            } == true
+        ) {
+            _activePageHighlight.value = null
+        }
         _currentPage.value = clamped
         if (_isViewingPaper.value && _userSettings.value.rememberLastPagePerEdition) {
             userPreferences.savePageForEdition(_currentDate.value.dateKey, clamped)
@@ -853,6 +868,7 @@ class NewspaperViewModel(application: Application) : AndroidViewModel(applicatio
         if (_isViewingPaper.value && _userSettings.value.rememberLastPagePerEdition) {
             userPreferences.savePageForEdition(_currentDate.value.dateKey, _currentPage.value)
         }
+        _activePageHighlight.value = null
         _isViewingPaper.value = false
         _currentPage.value = 1
     }
@@ -1030,6 +1046,8 @@ class NewspaperViewModel(application: Application) : AndroidViewModel(applicatio
                         )
                     }
                 }
+            } catch (ce: CancellationException) {
+                throw ce
             } catch (e: Exception) {
                 if (_currentDate.value == date && cachedPdf == null) {
                     _uiState.value = EditionUiState.Error(

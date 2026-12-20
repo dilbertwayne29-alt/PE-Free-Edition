@@ -12,10 +12,6 @@ val PlayfairFontFamily = FontFamily(
     Font(R.font.playfair_display, FontWeight.Normal)
 )
 
-val CaveatFontFamily = FontFamily(
-    Font(R.font.caveat, FontWeight.Normal)
-)
-
 val PlusJakartaFontFamily = FontFamily(
     Font(R.font.plus_jakarta_sans, FontWeight.Normal)
 )

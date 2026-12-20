@@ -405,12 +405,20 @@ fun NewspaperReaderView(
                 offset = clampOffset(offset.x, offset.y, scale)
             }
 
-            // Gently scroll down to the first search match when opening a highlighted page
+            // Gently scroll down once to the first search match when opening a highlighted page
+            // so later HD bitmap upgrades never jump the viewport while reading
+            var hasAutoScrolledHighlight by remember(edition.date, displayedPage, highlightRects) {
+                mutableStateOf(false)
+            }
             LaunchedEffect(edition.date, displayedPage, highlightRects, baseHeightPx, containerH) {
+                if (hasAutoScrolledHighlight) return@LaunchedEffect
                 val first = highlightRects.firstOrNull() ?: return@LaunchedEffect
-                if (scale <= 1.05f && baseHeightPx > containerH) {
-                    val targetY = -(first.top * baseHeightPx) + containerH * 0.28f
-                    offset = clampOffset(offset.x, targetY, scale)
+                if (baseHeightPx > 0f && containerH > 0f) {
+                    if (scale <= 1.05f && baseHeightPx > containerH) {
+                        val targetY = -(first.top * baseHeightPx) + containerH * 0.28f
+                        offset = clampOffset(offset.x, targetY, scale)
+                    }
+                    hasAutoScrolledHighlight = true
                 }
             }
 

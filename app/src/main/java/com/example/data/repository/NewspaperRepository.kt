@@ -71,9 +71,10 @@ class NewspaperRepository(private val context: Context) {
 
     fun getStorageStats(): StorageStats = pdfStorageManager.computeStorageStats(userPreferences.loadSettings())
 
-    suspend fun clearTemporaryCache(): StorageStats = withContext(Dispatchers.IO) {
+    suspend fun clearTemporaryCache(activeDownloadDateKeys: Set<String> = emptySet()): StorageStats = withContext(Dispatchers.IO) {
         PdfPageRenderCache.clear()
-        pdfStorageManager.clearLocalWorkingCache()
+        val protectedNames = activeDownloadDateKeys.map { "PE-$it.tmp" }.toSet()
+        pdfStorageManager.clearLocalWorkingCache(protectedFileNames = protectedNames)
         try {
             val imageLoader = Coil.imageLoader(context)
             imageLoader.memoryCache?.clear()
@@ -703,6 +704,10 @@ class NewspaperRepository(private val context: Context) {
                     throw Exception("Downloaded file is not a valid PDF")
                 }
                 if (!tempFile.renameTo(targetFile)) {
+                    tempFile.copyTo(targetFile, overwrite = true)
+                    tempFile.delete()
+                }
+                if (!targetFile.exists() || targetFile.length() < 50_000L) {
                     throw Exception("Could not finalize cached PDF file")
                 }
                 // Persist a copy in the user's configured folder (Downloads/PE Desk or custom SAF folder)

@@ -92,7 +92,7 @@ class PdfStorageManager(private val context: Context) {
         if (!sourcePdf.exists() || sourcePdf.length() <= MIN_VALID_PDF_BYTES) return false
         return if (settings.isUsingCustomFolder) {
             val treeUri = Uri.parse(settings.customDownloadTreeUri)
-            saveToSafFolder(sourcePdf, date, treeUri) || saveToDefaultDownloads(sourcePdf, date)
+            saveToSafFolder(sourcePdf, date, treeUri)
         } else {
             saveToDefaultDownloads(sourcePdf, date)
         }
@@ -133,8 +133,9 @@ class PdfStorageManager(private val context: Context) {
         )
     }
 
-    fun clearLocalWorkingCache() {
+    fun clearLocalWorkingCache(protectedFileNames: Set<String> = emptySet()) {
         localWorkingDir.listFiles()?.forEach { file ->
+            if (file.name in protectedFileNames) return@forEach
             try {
                 file.delete()
             } catch (_: Exception) {
@@ -158,14 +159,7 @@ class PdfStorageManager(private val context: Context) {
                 val resolver = context.contentResolver
                 val collection = MediaStore.Downloads.EXTERNAL_CONTENT_URI
                 val relativePath = "${Environment.DIRECTORY_DOWNLOADS}/$DEFAULT_SUBFOLDER"
-
-                // Remove any existing copy of this exact edition in Downloads/PE Desk to avoid "(1)" duplicates
-                findMediaStorePdfUri(fileName)?.let { existingUri ->
-                    try {
-                        resolver.delete(existingUri, null, null)
-                    } catch (_: Exception) {
-                    }
-                }
+                val previousUris = findAllMediaStorePdfUris(fileName)
 
                 val values = ContentValues().apply {
                     put(MediaStore.MediaColumns.DISPLAY_NAME, fileName)
@@ -176,17 +170,41 @@ class PdfStorageManager(private val context: Context) {
 
                 val insertedUri = resolver.insert(collection, values) ?: return false
                 try {
-                    resolver.openOutputStream(insertedUri)?.use { out ->
-                        FileInputStream(sourcePdf).use { input ->
+                    val copiedBytes = resolver.openOutputStream(insertedUri)?.use { out ->
+                        val bytes = FileInputStream(sourcePdf).use { input ->
                             input.copyTo(out, bufferSize = 32 * 1024)
                         }
                         out.flush()
-                    } ?: return false
+                        bytes
+                    } ?: run {
+                        try {
+                            resolver.delete(insertedUri, null, null)
+                        } catch (_: Exception) {
+                        }
+                        return false
+                    }
+                    if (copiedBytes <= MIN_VALID_PDF_BYTES) {
+                        try {
+                            resolver.delete(insertedUri, null, null)
+                        } catch (_: Exception) {
+                        }
+                        return false
+                    }
 
                     val readyValues = ContentValues().apply {
                         put(MediaStore.MediaColumns.IS_PENDING, 0)
                     }
                     resolver.update(insertedUri, readyValues, null, null)
+
+                    // Delete older duplicates only after the replacement has been completely written
+                    previousUris.forEach { oldUri ->
+                        if (oldUri != insertedUri) {
+                            try {
+                                resolver.delete(oldUri, null, null)
+                            } catch (_: Exception) {
+                            }
+                        }
+                    }
                     true
                 } catch (_: Exception) {
                     try {
@@ -248,8 +266,10 @@ class PdfStorageManager(private val context: Context) {
                     MediaStore.MediaColumns.DISPLAY_NAME,
                     MediaStore.MediaColumns.SIZE
                 )
-                val selection = "${MediaStore.MediaColumns.RELATIVE_PATH} LIKE ? AND ${MediaStore.MediaColumns.DISPLAY_NAME} LIKE ?"
-                val selectionArgs = arrayOf("${Environment.DIRECTORY_DOWNLOADS}/$DEFAULT_SUBFOLDER%", "PE-%.pdf")
+                val exactPath = "${Environment.DIRECTORY_DOWNLOADS}/$DEFAULT_SUBFOLDER"
+                val exactPathSlash = "$exactPath/"
+                val selection = "(${MediaStore.MediaColumns.RELATIVE_PATH} = ? OR ${MediaStore.MediaColumns.RELATIVE_PATH} = ?) AND ${MediaStore.MediaColumns.DISPLAY_NAME} LIKE ?"
+                val selectionArgs = arrayOf(exactPath, exactPathSlash, "PE-%.pdf")
                 context.contentResolver.query(
                     MediaStore.Downloads.EXTERNAL_CONTENT_URI,
                     projection,
@@ -279,11 +299,14 @@ class PdfStorageManager(private val context: Context) {
         return result
     }
 
-    private fun findMediaStorePdfUri(fileName: String): Uri? {
-        if (Build.VERSION.SDK_INT < Build.VERSION_CODES.Q) return null
+    private fun findAllMediaStorePdfUris(fileName: String): List<Uri> {
+        if (Build.VERSION.SDK_INT < Build.VERSION_CODES.Q) return emptyList()
+        val matches = ArrayList<Uri>()
         val projection = arrayOf(MediaStore.MediaColumns._ID)
-        val selection = "${MediaStore.MediaColumns.DISPLAY_NAME} = ? AND ${MediaStore.MediaColumns.RELATIVE_PATH} LIKE ?"
-        val selectionArgs = arrayOf(fileName, "${Environment.DIRECTORY_DOWNLOADS}/$DEFAULT_SUBFOLDER%")
+        val exactPath = "${Environment.DIRECTORY_DOWNLOADS}/$DEFAULT_SUBFOLDER"
+        val exactPathSlash = "$exactPath/"
+        val selection = "${MediaStore.MediaColumns.DISPLAY_NAME} = ? AND (${MediaStore.MediaColumns.RELATIVE_PATH} = ? OR ${MediaStore.MediaColumns.RELATIVE_PATH} = ?)"
+        val selectionArgs = arrayOf(fileName, exactPath, exactPathSlash)
         context.contentResolver.query(
             MediaStore.Downloads.EXTERNAL_CONTENT_URI,
             projection,
@@ -291,15 +314,17 @@ class PdfStorageManager(private val context: Context) {
             selectionArgs,
             null
         )?.use { cursor ->
-            if (cursor.moveToFirst()) {
-                val idIdx = cursor.getColumnIndex(MediaStore.MediaColumns._ID)
-                if (idIdx >= 0) {
-                    val id = cursor.getLong(idIdx)
-                    return ContentUris.withAppendedId(MediaStore.Downloads.EXTERNAL_CONTENT_URI, id)
-                }
+            val idIdx = cursor.getColumnIndex(MediaStore.MediaColumns._ID)
+            while (idIdx >= 0 && cursor.moveToNext()) {
+                val id = cursor.getLong(idIdx)
+                matches.add(ContentUris.withAppendedId(MediaStore.Downloads.EXTERNAL_CONTENT_URI, id))
             }
         }
-        return null
+        return matches
+    }
+
+    private fun findMediaStorePdfUri(fileName: String): Uri? {
+        return findAllMediaStorePdfUris(fileName).firstOrNull()
     }
 
     private fun saveToSafFolder(sourcePdf: File, date: EditionDate, treeUri: Uri): Boolean {
@@ -349,8 +374,9 @@ class PdfStorageManager(private val context: Context) {
                 val sizeIdx = cursor.getColumnIndex(DocumentsContract.Document.COLUMN_SIZE)
                 while (cursor.moveToNext()) {
                     val name = if (nameIdx >= 0) cursor.getString(nameIdx) else null
-                    val size = if (sizeIdx >= 0) cursor.getLong(sizeIdx) else 0L
-                    if (size <= 0L || size > MIN_VALID_PDF_BYTES) {
+                    val hasSize = sizeIdx >= 0 && !cursor.isNull(sizeIdx)
+                    val size = if (hasSize) cursor.getLong(sizeIdx) else -1L
+                    if (size < 0L || size > MIN_VALID_PDF_BYTES) {
                         parseDateKeyFromFileName(name)?.let { result.add(it) }
                     }
                 }
@@ -384,18 +410,23 @@ class PdfStorageManager(private val context: Context) {
     private fun copyUriToFile(uri: Uri, targetFile: File): Boolean {
         val tempFile = File(localWorkingDir, "${targetFile.name}.restore")
         return try {
-            context.contentResolver.openInputStream(uri)?.use { input ->
+            val opened = context.contentResolver.openInputStream(uri)?.use { input ->
                 FileOutputStream(tempFile).use { out ->
                     input.copyTo(out, bufferSize = 32 * 1024)
                     out.flush()
                 }
-            } ?: return false
-            if (tempFile.length() <= MIN_VALID_PDF_BYTES) {
-                tempFile.delete()
+                true
+            } ?: false
+            if (!opened || tempFile.length() <= MIN_VALID_PDF_BYTES) {
+                if (tempFile.exists()) tempFile.delete()
                 return false
             }
             if (targetFile.exists()) targetFile.delete()
-            tempFile.renameTo(targetFile)
+            if (!tempFile.renameTo(targetFile)) {
+                tempFile.copyTo(targetFile, overwrite = true)
+                tempFile.delete()
+            }
+            targetFile.exists() && targetFile.length() > MIN_VALID_PDF_BYTES
         } catch (_: Exception) {
             if (tempFile.exists()) tempFile.delete()
             false

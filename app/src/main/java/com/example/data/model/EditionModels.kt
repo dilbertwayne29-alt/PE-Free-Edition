@@ -218,7 +218,15 @@ data class EditionDate(
             val y = dateKey.substring(0, 4).toIntOrNull() ?: return null
             val m = dateKey.substring(4, 6).toIntOrNull() ?: return null
             val d = dateKey.substring(6, 8).toIntOrNull() ?: return null
-            if (m !in 1..12 || d !in 1..31) return null
+            if (y < 1 || m !in 1..12 || d < 1) return null
+            val cal = Calendar.getInstance().apply {
+                isLenient = false
+                set(Calendar.YEAR, y)
+                set(Calendar.MONTH, m - 1)
+                set(Calendar.DAY_OF_MONTH, 1)
+            }
+            val maxDay = cal.getActualMaximum(Calendar.DAY_OF_MONTH)
+            if (d > maxDay) return null
             return EditionDate(y, m, d)
         }
     }

@@ -9,6 +9,7 @@ import kotlinx.coroutines.sync.Mutex
 import kotlinx.coroutines.sync.withLock
 import kotlinx.coroutines.withContext
 import java.io.File
+import java.util.concurrent.atomic.AtomicInteger
 
 /**
  * Thread-safe two-tier in-memory cache for rendered PDF pages:
@@ -20,6 +21,8 @@ import java.io.File
 object PdfPageRenderCache {
 
     private val renderMutex = Mutex()
+    private val hdLock = Any()
+    private val clearEpoch = AtomicInteger(0)
 
     private val standardCache = object : LruCache<String, Bitmap>(36 * 1024) {
         override fun sizeOf(key: String, value: Bitmap): Int {
@@ -27,10 +30,7 @@ object PdfPageRenderCache {
         }
     }
 
-    @Volatile
     private var hdKey: String? = null
-
-    @Volatile
     private var hdBitmap: Bitmap? = null
 
     private fun buildKey(pdfFile: File, pageNumber: Int): String {
@@ -44,8 +44,11 @@ object PdfPageRenderCache {
     ): Bitmap? {
         if (pdfFile == null || pageNumber < 1) return null
         val key = buildKey(pdfFile, pageNumber)
-        if (preferHd && hdKey == key) {
-            hdBitmap?.let { return it }
+        if (preferHd) {
+            val cachedHd = synchronized(hdLock) {
+                if (hdKey == key) hdBitmap else null
+            }
+            if (cachedHd != null) return cachedHd
         }
         return standardCache.get(key)
     }
@@ -53,13 +56,18 @@ object PdfPageRenderCache {
     fun getHdCachedBitmap(pdfFile: File?, pageNumber: Int): Bitmap? {
         if (pdfFile == null || pageNumber < 1) return null
         val key = buildKey(pdfFile, pageNumber)
-        return if (hdKey == key) hdBitmap else null
+        return synchronized(hdLock) {
+            if (hdKey == key) hdBitmap else null
+        }
     }
 
     fun clear() {
+        clearEpoch.incrementAndGet()
         standardCache.evictAll()
-        hdKey = null
-        hdBitmap = null
+        synchronized(hdLock) {
+            hdKey = null
+            hdBitmap = null
+        }
     }
 
     suspend fun getOrRenderStandard(pdfFile: File, pageNumber: Int): Bitmap? {
@@ -67,6 +75,7 @@ object PdfPageRenderCache {
         val key = buildKey(pdfFile, pageNumber)
         standardCache.get(key)?.let { return it }
 
+        val epoch = clearEpoch.get()
         val rendered = renderPdfPage(
             pdfFile = pdfFile,
             pageNumber = pageNumber,
@@ -74,7 +83,7 @@ object PdfPageRenderCache {
             minMultiplier = 1.2f,
             maxMultiplier = 2.6f
         )
-        if (rendered != null) {
+        if (rendered != null && clearEpoch.get() == epoch) {
             standardCache.put(key, rendered)
         }
         return rendered
@@ -83,10 +92,13 @@ object PdfPageRenderCache {
     suspend fun getOrRenderHd(pdfFile: File, pageNumber: Int): Bitmap? {
         if (!pdfFile.exists() || pageNumber < 1) return null
         val key = buildKey(pdfFile, pageNumber)
-        if (hdKey == key) {
-            hdBitmap?.let { return it }
+        synchronized(hdLock) {
+            if (hdKey == key) {
+                hdBitmap?.let { return it }
+            }
         }
 
+        val epoch = clearEpoch.get()
         val rendered = renderPdfPage(
             pdfFile = pdfFile,
             pageNumber = pageNumber,
@@ -94,9 +106,13 @@ object PdfPageRenderCache {
             minMultiplier = 2.0f,
             maxMultiplier = 4.0f
         )
-        if (rendered != null) {
-            hdKey = key
-            hdBitmap = rendered
+        if (rendered != null && clearEpoch.get() == epoch) {
+            synchronized(hdLock) {
+                if (clearEpoch.get() == epoch) {
+                    hdKey = key
+                    hdBitmap = rendered
+                }
+            }
         }
         return rendered
     }
@@ -126,6 +142,8 @@ object PdfPageRenderCache {
                     page.render(bmp, null, null, PdfRenderer.Page.RENDER_MODE_FOR_DISPLAY)
                     bmp
                 }
+            } catch (_: OutOfMemoryError) {
+                null
             } catch (_: Exception) {
                 null
             } finally {

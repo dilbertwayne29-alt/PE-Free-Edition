@@ -845,7 +845,6 @@ private fun CalendarDayCell(
 
         val textColor = when {
             !isSelectable -> onSurface.copy(alpha = animatedAlpha)
-            isSelected && isCached -> CachedGreenFill
             isSelected -> onAccentColor
             isCached -> CachedGreenInk
             isDownloading -> primaryColor
