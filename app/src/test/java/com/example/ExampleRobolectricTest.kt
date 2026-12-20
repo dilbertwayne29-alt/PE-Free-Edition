@@ -672,4 +672,13 @@ class ExampleRobolectricTest {
             sim.posY[tipRow0] < sim.posY[shaftRow4] - 20f
         )
     }
+
+    @Test
+    fun testNewspaperViewModelInitializesWithoutCrash() {
+        val app = ApplicationProvider.getApplicationContext<android.app.Application>()
+        val viewModel = com.example.ui.viewmodel.NewspaperViewModel(app)
+        assertNotNull(viewModel.uiState.value)
+        assertNotNull(viewModel.ocrIndexStatus.value)
+        assertNotNull(viewModel.updateCheckState.value)
+    }
 }

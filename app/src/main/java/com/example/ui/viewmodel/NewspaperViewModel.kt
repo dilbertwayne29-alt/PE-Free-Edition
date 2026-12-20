@@ -75,6 +75,7 @@ class NewspaperViewModel(application: Application) : AndroidViewModel(applicatio
     private val ocrDatabase = OcrSearchDatabase(application)
     private val ocrIndexer = OcrIndexer(ocrDatabase)
     private val ocrIndexMutex = Mutex()
+    private val ocrNeedsRescan = AtomicBoolean(false)
 
     private val _updateCheckState = MutableStateFlow<UpdateCheckState>(UpdateCheckState.Idle)
     val updateCheckState: StateFlow<UpdateCheckState> = _updateCheckState.asStateFlow()
@@ -508,8 +509,6 @@ class NewspaperViewModel(application: Application) : AndroidViewModel(applicatio
             scheduleAdjacentPrefetch(date)
         }
     }
-
-    private val ocrNeedsRescan = AtomicBoolean(false)
 
     /**
      * Quietly indexes all downloaded PDF editions that aren't yet in the local OCR search database.
