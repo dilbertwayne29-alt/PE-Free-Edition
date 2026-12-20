@@ -112,13 +112,15 @@ fun SearchResultsPanel(
                         val dateLabel = indexStatus.currentDate?.formatCompactDisplay() ?: "edition"
                         val totalPages = indexStatus.totalPagesInEdition.coerceAtLeast(1)
                         val progress = (indexStatus.currentPage.toFloat() / totalPages.toFloat()).coerceIn(0f, 1f)
+                        val safeTotalEditions = indexStatus.totalDownloadedEditionCount.coerceAtLeast(1)
+                        val currentEditionNumber = (indexStatus.indexedEditionCount + 1).coerceAtMost(safeTotalEditions)
                         Row(
                             modifier = Modifier.fillMaxWidth(),
                             horizontalArrangement = Arrangement.SpaceBetween,
                             verticalAlignment = Alignment.CenterVertically
                         ) {
                             Text(
-                                text = "Scanning $dateLabel (${indexStatus.indexedEditionCount + 1}/${indexStatus.totalDownloadedEditionCount})",
+                                text = "Scanning & indexing $dateLabel ($currentEditionNumber/$safeTotalEditions)",
                                 fontFamily = PlusJakartaFontFamily,
                                 fontWeight = FontWeight.SemiBold,
                                 fontSize = 12.5.sp,
@@ -159,7 +161,7 @@ fun SearchResultsPanel(
                     val indexedCount = indexStatus.indexedEditionCount
                     val statusLine = when {
                         indexStatus.isIndexing ->
-                            "Scanning downloaded papers in the background — results will appear as pages finish."
+                            "Scanning & indexing downloaded papers in the background — results will appear as pages finish."
                         indexedCount == 1 ->
                             "Ready to search 1 indexed edition. Mid-word line breaks, hyphens, and multi-column stories are joined automatically."
                         indexedCount > 1 ->
@@ -191,7 +193,7 @@ fun SearchResultsPanel(
 
                 results.isEmpty() -> {
                     val subtitle = if (indexStatus.isIndexing) {
-                        "No matches in finished pages yet. More downloaded editions are still being scanned."
+                        "No matches in finished pages yet. More downloaded editions are still being scanned & indexed."
                     } else {
                         "Try a shorter word, name, or different spelling."
                     }

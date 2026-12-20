@@ -47,6 +47,7 @@ import java.io.File
 import java.util.Calendar
 import java.util.TimeZone
 import java.util.concurrent.ConcurrentHashMap
+import java.util.concurrent.atomic.AtomicBoolean
 
 sealed interface EditionUiState {
     data class Loading(val date: EditionDate) : EditionUiState
@@ -68,6 +69,8 @@ class NewspaperViewModel(application: Application) : AndroidViewModel(applicatio
     private val userPreferences = AppPreferences(application)
     private val okHttpClient: OkHttpClient =
         (application as? PEDashApplication)?.okHttpClient ?: OkHttpClient()
+    private val workScope =
+        (application as? PEDashApplication)?.appScope ?: viewModelScope
     private val updateChecker = GitHubUpdateChecker(application, okHttpClient)
     private val ocrDatabase = OcrSearchDatabase(application)
     private val ocrIndexer = OcrIndexer(ocrDatabase)
@@ -506,96 +509,109 @@ class NewspaperViewModel(application: Application) : AndroidViewModel(applicatio
         }
     }
 
+    private val ocrNeedsRescan = AtomicBoolean(false)
+
     /**
      * Quietly indexes all downloaded PDF editions that aren't yet in the local OCR search database.
-     * Runs one edition at a time on Dispatchers.IO so reading and scrolling stay silky smooth.
+     * Runs one edition at a time on the app-level Dispatchers.IO scope so reading, scrolling,
+     * opening/closing search, and navigating never interrupt scanning & indexing, and re-checks
+     * atomically for newly downloaded editions before finishing so multi-downloads never get skipped.
      */
     fun ensureDownloadedEditionsIndexed() {
+        ocrNeedsRescan.set(true)
         if (ocrIndexJob?.isActive == true) return
-        ocrIndexJob = viewModelScope.launch(Dispatchers.IO) {
+        ocrIndexJob = workScope.launch(Dispatchers.IO) {
             ocrIndexMutex.withLock {
-                val downloadedKeys = repository.getAllCachedPdfDateKeys()
-                _cachedEditionDateKeys.value = downloadedKeys
-                ocrDatabase.removeEditionsNotIn(downloadedKeys)
+                val failedThisRun = HashSet<String>()
+                var lastIndexedCount = 0
+                var lastTotalDownloaded = 0
 
-                val totalDownloaded = downloadedKeys.size
-                if (totalDownloaded == 0) {
-                    _ocrIndexStatus.value = OcrIndexStatus(
-                        isIndexing = false,
-                        indexedEditionCount = 0,
-                        totalDownloadedEditionCount = 0
-                    )
-                    return@withLock
-                }
+                while (ocrNeedsRescan.getAndSet(false)) {
+                    val downloadedKeys = repository.getAllCachedPdfDateKeys()
+                    _cachedEditionDateKeys.value = downloadedKeys
+                    ocrDatabase.removeEditionsNotIn(downloadedKeys)
 
-                val alreadyIndexed = ocrDatabase.getIndexedEditionDateKeys()
-                val pendingDates = downloadedKeys
-                    .filterNot { alreadyIndexed.contains(it) }
-                    .mapNotNull { EditionDate.fromDateKey(it) }
-                    .sortedDescending()
-
-                var indexedCount = downloadedKeys.count { alreadyIndexed.contains(it) }
-                if (pendingDates.isEmpty()) {
-                    _ocrIndexStatus.value = OcrIndexStatus(
-                        isIndexing = false,
-                        indexedEditionCount = indexedCount,
-                        totalDownloadedEditionCount = totalDownloaded
-                    )
-                    return@withLock
-                }
-
-                for (date in pendingDates) {
-                    val pdfFile = repository.getOrRestoreSavedPdf(date)
-                    if (pdfFile == null || !pdfFile.exists()) {
-                        continue
+                    val totalDownloaded = downloadedKeys.size
+                    lastTotalDownloaded = totalDownloaded
+                    if (totalDownloaded == 0) {
+                        lastIndexedCount = 0
+                        break
                     }
-                    if (ocrDatabase.isEditionIndexed(date.dateKey, pdfFile.length())) {
-                        indexedCount += 1
+
+                    val alreadyIndexed = ocrDatabase.getIndexedEditionDateKeys()
+                    val pendingDates = downloadedKeys
+                        .filterNot { alreadyIndexed.contains(it) || failedThisRun.contains(it) }
+                        .mapNotNull { EditionDate.fromDateKey(it) }
+                        .sortedDescending()
+
+                    var indexedCount = downloadedKeys.count { alreadyIndexed.contains(it) }
+                    lastIndexedCount = indexedCount
+                    if (pendingDates.isEmpty()) {
                         continue
                     }
 
-                    _ocrIndexStatus.value = OcrIndexStatus(
-                        isIndexing = true,
-                        currentDate = date,
-                        currentPage = 1,
-                        totalPagesInEdition = repository.readPdfPageCount(pdfFile).coerceAtLeast(1),
-                        indexedEditionCount = indexedCount,
-                        totalDownloadedEditionCount = totalDownloaded
-                    )
-
-                    val succeeded = try {
-                        ocrIndexer.indexEditionPdf(date, pdfFile) { page, total ->
-                            _ocrIndexStatus.value = OcrIndexStatus(
-                                isIndexing = true,
-                                currentDate = date,
-                                currentPage = page,
-                                totalPagesInEdition = total,
-                                indexedEditionCount = indexedCount,
-                                totalDownloadedEditionCount = totalDownloaded
-                            )
+                    for (date in pendingDates) {
+                        val pdfFile = repository.getOrRestoreSavedPdf(date)
+                        if (pdfFile == null || !pdfFile.exists()) {
+                            failedThisRun.add(date.dateKey)
+                            continue
                         }
-                    } catch (ce: CancellationException) {
-                        throw ce
-                    } catch (_: Exception) {
-                        false
-                    }
+                        if (ocrDatabase.isEditionIndexed(date.dateKey, pdfFile.length())) {
+                            indexedCount += 1
+                            lastIndexedCount = indexedCount
+                            continue
+                        }
 
-                    if (succeeded) {
-                        indexedCount += 1
-                        val activeQuery = _searchQuery.value.trim()
-                        if (activeQuery.isNotEmpty()) {
-                            val updatedResults = ocrDatabase.search(activeQuery)
-                            if (_searchQuery.value.trim() == activeQuery) {
-                                _searchResults.value = updatedResults
+                        // Refresh total count in case more downloads completed while indexing previous edition
+                        val liveTotal = repository.getAllCachedPdfDateKeys().size.coerceAtLeast(totalDownloaded)
+                        lastTotalDownloaded = liveTotal
+
+                        _ocrIndexStatus.value = OcrIndexStatus(
+                            isIndexing = true,
+                            currentDate = date,
+                            currentPage = 1,
+                            totalPagesInEdition = repository.readPdfPageCount(pdfFile).coerceAtLeast(1),
+                            indexedEditionCount = indexedCount,
+                            totalDownloadedEditionCount = liveTotal
+                        )
+
+                        val succeeded = try {
+                            ocrIndexer.indexEditionPdf(date, pdfFile) { page, total ->
+                                _ocrIndexStatus.value = OcrIndexStatus(
+                                    isIndexing = true,
+                                    currentDate = date,
+                                    currentPage = page,
+                                    totalPagesInEdition = total,
+                                    indexedEditionCount = indexedCount,
+                                    totalDownloadedEditionCount = lastTotalDownloaded
+                                )
                             }
+                        } catch (ce: CancellationException) {
+                            throw ce
+                        } catch (_: Exception) {
+                            false
+                        }
+
+                        if (succeeded) {
+                            indexedCount += 1
+                            lastIndexedCount = indexedCount
+                            val activeQuery = _searchQuery.value.trim()
+                            if (activeQuery.isNotEmpty()) {
+                                val updatedResults = ocrDatabase.search(activeQuery)
+                                if (_searchQuery.value.trim() == activeQuery) {
+                                    _searchResults.value = updatedResults
+                                }
+                            }
+                        } else {
+                            failedThisRun.add(date.dateKey)
                         }
                     }
                 }
 
                 _ocrIndexStatus.value = OcrIndexStatus(
                     isIndexing = false,
-                    indexedEditionCount = indexedCount.coerceAtMost(totalDownloaded),
-                    totalDownloadedEditionCount = totalDownloaded
+                    indexedEditionCount = lastIndexedCount.coerceAtMost(lastTotalDownloaded),
+                    totalDownloadedEditionCount = lastTotalDownloaded
                 )
             }
         }
@@ -1059,7 +1075,7 @@ class NewspaperViewModel(application: Application) : AndroidViewModel(applicatio
 
         _downloadProgressByDate.update { it + (key to 0.01f) }
 
-        val job = viewModelScope.launch {
+        val job = workScope.launch(Dispatchers.IO) {
             try {
                 val result = downloadSemaphore.withPermit {
                     repository.downloadEditionPdf(date) { progress ->
