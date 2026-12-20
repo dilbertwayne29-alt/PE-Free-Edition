@@ -94,8 +94,9 @@ class NewspaperViewModel(application: Application) : AndroidViewModel(applicatio
     private val _unavailableDateKeys = MutableStateFlow(EditionDate.CONFIRMED_DARK_DAY_KEYS)
     val unavailableDateKeys: StateFlow<Set<String>> = _unavailableDateKeys.asStateFlow()
 
-    private val _pendingCellularDownloadDate = MutableStateFlow<EditionDate?>(null)
-    val pendingCellularDownloadDate: StateFlow<EditionDate?> = _pendingCellularDownloadDate.asStateFlow()
+    private val _pendingCellularDownloadDates = MutableStateFlow<List<EditionDate>>(emptyList())
+    val pendingCellularDownloadDates: StateFlow<List<EditionDate>> = _pendingCellularDownloadDates.asStateFlow()
+    private var pendingCellularOpenWhenFinished: Boolean = true
 
     private val _isHotDogEasterEggEnabled = MutableStateFlow(false)
     val isHotDogEasterEggEnabled: StateFlow<Boolean> = _isHotDogEasterEggEnabled.asStateFlow()
@@ -171,7 +172,7 @@ class NewspaperViewModel(application: Application) : AndroidViewModel(applicatio
     fun setWifiOnlyDownloads(enabled: Boolean) {
         _userSettings.value = userPreferences.setWifiOnlyDownloads(enabled)
         if (!enabled) {
-            _pendingCellularDownloadDate.value = null
+            _pendingCellularDownloadDates.value = emptyList()
         }
     }
 
@@ -183,13 +184,21 @@ class NewspaperViewModel(application: Application) : AndroidViewModel(applicatio
     }
 
     fun confirmCellularDownloadOverride() {
-        val date = _pendingCellularDownloadDate.value ?: return
-        _pendingCellularDownloadDate.value = null
-        requestEditionDownload(date, bypassWifiOnlyCheck = true)
+        val dates = _pendingCellularDownloadDates.value
+        val openWhenFinished = pendingCellularOpenWhenFinished
+        _pendingCellularDownloadDates.value = emptyList()
+        pendingCellularOpenWhenFinished = true
+        if (dates.isEmpty()) return
+        if (dates.size == 1 && openWhenFinished) {
+            requestEditionDownload(dates.first(), bypassWifiOnlyCheck = true)
+        } else {
+            downloadMultipleEditions(dates, bypassWifiOnlyCheck = true)
+        }
     }
 
     fun dismissCellularDownloadPrompt() {
-        _pendingCellularDownloadDate.value = null
+        _pendingCellularDownloadDates.value = emptyList()
+        pendingCellularOpenWhenFinished = true
     }
 
     /**
@@ -414,10 +423,74 @@ class NewspaperViewModel(application: Application) : AndroidViewModel(applicatio
 
     private fun requestEditionDownload(date: EditionDate, bypassWifiOnlyCheck: Boolean = false) {
         if (!bypassWifiOnlyCheck && shouldPromptForNonWifiDownload()) {
-            _pendingCellularDownloadDate.value = date
+            pendingCellularOpenWhenFinished = true
+            _pendingCellularDownloadDates.value = listOf(date)
             return
         }
-        startEditionDownload(date)
+        startEditionDownload(date, openWhenFinished = true)
+    }
+
+    fun downloadMultipleEditions(dates: Collection<EditionDate>, bypassWifiOnlyCheck: Boolean = false) {
+        val cachedKeys = _cachedEditionDateKeys.value
+        val unavailableKeys = _unavailableDateKeys.value
+        val toDownload = dates
+            .distinct()
+            .filter { date ->
+                val key = date.dateKey
+                !cachedKeys.contains(key) &&
+                    !unavailableKeys.contains(key) &&
+                    !activeDownloadJobs.containsKey(key) &&
+                    !_downloadProgressByDate.value.containsKey(key)
+            }
+            .sorted()
+
+        if (toDownload.isEmpty()) {
+            _toastMessage.tryEmit("Selected editions are already downloaded or queued")
+            return
+        }
+
+        if (!bypassWifiOnlyCheck && shouldPromptForNonWifiDownload()) {
+            pendingCellularOpenWhenFinished = false
+            _pendingCellularDownloadDates.value = toDownload
+            return
+        }
+
+        val totalCount = toDownload.size
+        if (totalCount == 1) {
+            _toastMessage.tryEmit("Downloading ${toDownload.first().formatCompactDisplay()} edition...")
+            startEditionDownload(toDownload.first(), openWhenFinished = false)
+            return
+        }
+
+        _toastMessage.tryEmit("Downloading $totalCount editions...")
+        var completedCount = 0
+        var successCount = 0
+        val lock = Any()
+        toDownload.forEach { date ->
+            startEditionDownload(
+                date = date,
+                openWhenFinished = false,
+                showCompletionToast = false,
+                onFinished = { succeeded ->
+                    val summaryMessage = synchronized(lock) {
+                        completedCount += 1
+                        if (succeeded) successCount += 1
+                        if (completedCount == totalCount) {
+                            if (successCount == totalCount) {
+                                "Downloaded $totalCount editions"
+                            } else {
+                                "Downloaded $successCount of $totalCount editions"
+                            }
+                        } else {
+                            null
+                        }
+                    }
+                    if (summaryMessage != null) {
+                        _toastMessage.tryEmit(summaryMessage)
+                    }
+                }
+            )
+        }
     }
 
     fun loadEdition(date: EditionDate) {
@@ -632,7 +705,12 @@ class NewspaperViewModel(application: Application) : AndroidViewModel(applicatio
         }
     }
 
-    private fun startEditionDownload(date: EditionDate) {
+    private fun startEditionDownload(
+        date: EditionDate,
+        openWhenFinished: Boolean = true,
+        showCompletionToast: Boolean = true,
+        onFinished: ((succeeded: Boolean) -> Unit)? = null
+    ) {
         val key = date.dateKey
         if (activeDownloadJobs.containsKey(key)) return
 
@@ -677,14 +755,20 @@ class NewspaperViewModel(application: Application) : AndroidViewModel(applicatio
                     }
                     val prevDate = EditionDate.stepSkippingUnavailable(date, -1, earliest, latest, unavailable)
                     val nextDate = EditionDate.stepSkippingUnavailable(date, 1, earliest, latest, unavailable)
-                    _currentPage.value = resolveInitialReadingPage(date, result.pageCount)
+                    if (openWhenFinished) {
+                        _currentPage.value = resolveInitialReadingPage(date, result.pageCount)
+                    }
                     _uiState.value = EditionUiState.Success(
                         edition = updatedInfo,
                         cachedPdfFile = result.pdfFile,
                         prevCachedPdfFile = prevDate?.let { repository.getCachedPdf(it) },
                         nextCachedPdfFile = nextDate?.let { repository.getCachedPdf(it) }
                     )
-                    _isViewingPaper.value = true
+                    if (openWhenFinished) {
+                        _isViewingPaper.value = true
+                    } else if (showCompletionToast) {
+                        _toastMessage.tryEmit("${date.formatCompactDisplay()} edition finished downloading")
+                    }
                 } else {
                     val currentSuccess = _uiState.value as? EditionUiState.Success
                     if (currentSuccess != null) {
@@ -697,17 +781,24 @@ class NewspaperViewModel(application: Application) : AndroidViewModel(applicatio
                             _uiState.value = currentSuccess.copy(nextCachedPdfFile = result.pdfFile)
                         }
                     }
-                    _toastMessage.tryEmit("${date.formatCompactDisplay()} edition finished downloading")
+                    if (showCompletionToast) {
+                        _toastMessage.tryEmit("${date.formatCompactDisplay()} edition finished downloading")
+                    }
                 }
+                onFinished?.invoke(true)
             } catch (_: CancellationException) {
                 activeDownloadJobs.remove(key)
                 _downloadProgressByDate.update { it - key }
+                onFinished?.invoke(false)
             } catch (e: Exception) {
                 activeDownloadJobs.remove(key)
                 _downloadProgressByDate.update { it - key }
-                _toastMessage.tryEmit(
-                    "Failed to download ${date.formatCompactDisplay()}: ${e.localizedMessage ?: "Network error"}"
-                )
+                if (showCompletionToast) {
+                    _toastMessage.tryEmit(
+                        "Failed to download ${date.formatCompactDisplay()}: ${e.localizedMessage ?: "Network error"}"
+                    )
+                }
+                onFinished?.invoke(false)
             }
         }
         activeDownloadJobs[key] = job

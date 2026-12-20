@@ -25,6 +25,9 @@ import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.automirrored.filled.KeyboardArrowLeft
 import androidx.compose.material.icons.automirrored.filled.KeyboardArrowRight
 import androidx.compose.material.icons.filled.ArrowDropDown
+import androidx.compose.material.icons.filled.Close
+import androidx.compose.material.icons.outlined.Download
+import androidx.compose.material3.Button
 import androidx.compose.material3.ButtonDefaults
 import androidx.compose.material3.HorizontalDivider
 import androidx.compose.material3.Icon
@@ -47,13 +50,11 @@ import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.platform.testTag
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.style.TextAlign
+import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
 import androidx.compose.ui.window.Dialog
 import com.example.data.model.EditionDate
-import com.example.ui.theme.InkBlack
-import com.example.ui.theme.LocalIsDarkTheme
-import com.example.ui.theme.NewsprintCream
 import com.example.ui.theme.PlayfairFontFamily
 import com.example.ui.theme.PlusJakartaFontFamily
 import java.text.SimpleDateFormat
@@ -100,13 +101,17 @@ fun DatePickerModal(
     earliestAvailableDate: EditionDate,
     latestAvailableDate: EditionDate,
     cachedDateKeys: Set<String>,
+    downloadingDateKeys: Set<String> = emptySet(),
     unavailableDateKeys: Set<String> = emptySet(),
     onDisplayedMonthChanged: (year: Int, month: Int) -> Unit = { _, _ -> },
     onDateSelected: (EditionDate) -> Unit,
+    onMultipleDatesDownload: (List<EditionDate>) -> Unit = {},
     onDismiss: () -> Unit
 ) {
     val clampedInitial = initialDate.coerceIn(earliestAvailableDate, latestAvailableDate)
     var selectedDate by remember { mutableStateOf(clampedInitial) }
+    var isMultiSelectMode by remember { mutableStateOf(false) }
+    var multiSelectedDates by remember { mutableStateOf<Set<EditionDate>>(emptySet()) }
     var displayedYear by remember { mutableIntStateOf(clampedInitial.year) }
     var displayedMonth by remember { mutableIntStateOf(clampedInitial.month) } // 1..12
     var viewMode by remember { mutableStateOf(DatePickerViewMode.DayGrid) }
@@ -117,9 +122,8 @@ fun DatePickerModal(
         }
     }
 
-    val isDarkTheme = LocalIsDarkTheme.current
-    val primaryColor = if (isDarkTheme) NewsprintCream else MaterialTheme.colorScheme.primary
-    val onAccentColor = if (isDarkTheme) InkBlack else Color.White
+    val primaryColor = MaterialTheme.colorScheme.primary
+    val onAccentColor = MaterialTheme.colorScheme.onPrimary
     val darkerOutlineColor = MaterialTheme.colorScheme.onPrimaryContainer
     val onSurface = MaterialTheme.colorScheme.onSurface
     val onSurfaceVariant = MaterialTheme.colorScheme.onSurfaceVariant
@@ -148,7 +152,7 @@ fun DatePickerModal(
                 .testTag("edition_date_picker_dialog")
         ) {
             Column(modifier = Modifier.fillMaxWidth()) {
-                // Header: "Select edition date" + "Today's Date" quick jump
+                // Header: label + "Today's Date" quick jump (or "Clear" in multi-select mode)
                 Row(
                     modifier = Modifier
                         .fillMaxWidth()
@@ -157,50 +161,147 @@ fun DatePickerModal(
                     verticalAlignment = Alignment.CenterVertically
                 ) {
                     Text(
-                        text = "Select edition date",
+                        text = if (isMultiSelectMode) "Select dates to download" else "Select edition date",
                         fontFamily = PlusJakartaFontFamily,
                         fontSize = 12.sp,
                         fontWeight = FontWeight.Medium,
                         color = onSurfaceVariant
                     )
-                    TextButton(
-                        onClick = {
-                            onDateSelected(latestAvailableDate)
-                            onDismiss()
-                        },
-                        contentPadding = PaddingValues(horizontal = 10.dp, vertical = 4.dp),
-                        modifier = Modifier.testTag("date_picker_today_button")
-                    ) {
-                        Column(horizontalAlignment = Alignment.CenterHorizontally) {
+                    if (isMultiSelectMode) {
+                        TextButton(
+                            onClick = { multiSelectedDates = emptySet() },
+                            enabled = multiSelectedDates.isNotEmpty(),
+                            contentPadding = PaddingValues(horizontal = 10.dp, vertical = 4.dp),
+                            colors = ButtonDefaults.textButtonColors(
+                                contentColor = primaryColor,
+                                disabledContentColor = primaryColor.copy(alpha = 0.35f)
+                            ),
+                            modifier = Modifier.testTag("date_picker_clear_selection_button")
+                        ) {
                             Text(
-                                text = "Select",
+                                text = "Clear",
                                 fontFamily = PlusJakartaFontFamily,
                                 fontWeight = FontWeight.SemiBold,
-                                fontSize = 11.5.sp,
-                                lineHeight = 13.sp,
-                                color = primaryColor
+                                fontSize = 12.5.sp
                             )
-                            Text(
-                                text = "Today's Date",
-                                fontFamily = PlusJakartaFontFamily,
-                                fontWeight = FontWeight.SemiBold,
-                                fontSize = 12.5.sp,
-                                lineHeight = 14.sp,
-                                color = primaryColor
-                            )
+                        }
+                    } else {
+                        TextButton(
+                            onClick = {
+                                onDateSelected(latestAvailableDate)
+                                onDismiss()
+                            },
+                            contentPadding = PaddingValues(horizontal = 10.dp, vertical = 4.dp),
+                            modifier = Modifier.testTag("date_picker_today_button")
+                        ) {
+                            Column(horizontalAlignment = Alignment.CenterHorizontally) {
+                                Text(
+                                    text = "Select",
+                                    fontFamily = PlusJakartaFontFamily,
+                                    fontWeight = FontWeight.SemiBold,
+                                    fontSize = 11.5.sp,
+                                    lineHeight = 13.sp,
+                                    color = primaryColor
+                                )
+                                Text(
+                                    text = "Today's Date",
+                                    fontFamily = PlusJakartaFontFamily,
+                                    fontWeight = FontWeight.SemiBold,
+                                    fontSize = 12.5.sp,
+                                    lineHeight = 14.sp,
+                                    color = primaryColor
+                                )
+                            }
                         }
                     }
                 }
 
-                // Selected date headline in newspaper serif
+                // Selected date headline (or selected count in multi-select mode)
+                val headlineText = if (isMultiSelectMode) {
+                    when (val count = multiSelectedDates.size) {
+                        0 -> "Tap dates to download"
+                        1 -> "1 date selected"
+                        else -> "$count dates selected"
+                    }
+                } else {
+                    selectedDate.formatDisplay()
+                }
                 Text(
-                    text = selectedDate.formatDisplay(),
+                    text = headlineText,
                     fontFamily = PlayfairFontFamily,
                     fontWeight = FontWeight.Bold,
                     fontSize = 21.sp,
                     color = onSurface,
-                    modifier = Modifier.padding(start = 20.dp, end = 20.dp, bottom = 10.dp)
+                    maxLines = 1,
+                    overflow = TextOverflow.Ellipsis,
+                    modifier = Modifier.padding(start = 20.dp, end = 20.dp, bottom = 4.dp)
                 )
+
+                // Dedicated toggle button for batch downloading multiple dates
+                Box(
+                    modifier = Modifier
+                        .fillMaxWidth()
+                        .padding(start = 16.dp, end = 16.dp, bottom = 6.dp)
+                        .height(48.dp)
+                        .clickable {
+                            isMultiSelectMode = !isMultiSelectMode
+                            if (!isMultiSelectMode) {
+                                multiSelectedDates = emptySet()
+                            }
+                        }
+                        .testTag("date_picker_multi_select_toggle"),
+                    contentAlignment = Alignment.Center
+                ) {
+                    val pillShape = RoundedCornerShape(18.dp)
+                    val containerColor = if (isMultiSelectMode) {
+                        primaryColor
+                    } else {
+                        Color.Transparent
+                    }
+                    val borderColor = if (isMultiSelectMode) {
+                        darkerOutlineColor
+                    } else {
+                        primaryColor.copy(alpha = 0.6f)
+                    }
+                    val contentTint = if (isMultiSelectMode) {
+                        onAccentColor
+                    } else {
+                        primaryColor
+                    }
+
+                    Row(
+                        modifier = Modifier
+                            .fillMaxWidth()
+                            .height(36.dp)
+                            .clip(pillShape)
+                            .background(containerColor)
+                            .border(width = 1.dp, color = borderColor, shape = pillShape)
+                            .padding(horizontal = 12.dp),
+                        horizontalArrangement = Arrangement.Center,
+                        verticalAlignment = Alignment.CenterVertically
+                    ) {
+                        Icon(
+                            imageVector = if (isMultiSelectMode) Icons.Default.Close else Icons.Outlined.Download,
+                            contentDescription = null,
+                            tint = contentTint,
+                            modifier = Modifier.size(16.dp)
+                        )
+                        Spacer(modifier = Modifier.width(6.dp))
+                        Text(
+                            text = if (isMultiSelectMode) {
+                                "Exit multi-select"
+                            } else {
+                                "Select multiple to download"
+                            },
+                            fontFamily = PlusJakartaFontFamily,
+                            fontSize = 12.5.sp,
+                            fontWeight = FontWeight.SemiBold,
+                            color = contentTint,
+                            maxLines = 1,
+                            overflow = TextOverflow.Ellipsis
+                        )
+                    }
+                }
 
                 HorizontalDivider(
                     thickness = 1.dp,
@@ -499,21 +600,42 @@ fun DatePickerModal(
                                             latestAvailableDate = latestAvailableDate,
                                             unavailableDateKeys = unavailableDateKeys
                                         )
-                                        val isSelected = cellDate == selectedDate && isSelectable
                                         val isCached = cachedDateKeys.contains(cellDate.dateKey)
+                                        val isDownloading = downloadingDateKeys.contains(cellDate.dateKey)
+                                        val isSelected = if (isMultiSelectMode) {
+                                            multiSelectedDates.contains(cellDate) && isSelectable && !isCached && !isDownloading
+                                        } else {
+                                            cellDate == selectedDate && isSelectable
+                                        }
+                                        val isCellClickable = if (isMultiSelectMode) {
+                                            isSelectable && !isCached && !isDownloading
+                                        } else {
+                                            isSelectable
+                                        }
                                         val isLatest = cellDate == latestAvailableDate
 
                                         CalendarDayCell(
                                             dayNumber = dayNumber,
                                             isSelectable = isSelectable,
+                                            isClickable = isCellClickable,
                                             isSelected = isSelected,
                                             isCached = isCached,
+                                            isDownloading = isMultiSelectMode && isDownloading,
                                             isLatest = isLatest,
-                                            isDarkTheme = isDarkTheme,
                                             primaryColor = primaryColor,
                                             onAccentColor = onAccentColor,
                                             onSurface = onSurface,
-                                            onClick = { selectedDate = cellDate },
+                                            onClick = {
+                                                if (isMultiSelectMode) {
+                                                    multiSelectedDates = if (multiSelectedDates.contains(cellDate)) {
+                                                        multiSelectedDates - cellDate
+                                                    } else {
+                                                        multiSelectedDates + cellDate
+                                                    }
+                                                } else {
+                                                    selectedDate = cellDate
+                                                }
+                                            },
                                             modifier = Modifier.weight(1f)
                                         )
                                     } else {
@@ -588,31 +710,74 @@ fun DatePickerModal(
                         ) {
                             Text("Cancel")
                         }
-                        val canConfirmSelected = isEditionDateSelectable(
-                            candidate = selectedDate,
-                            earliestAvailableDate = earliestAvailableDate,
-                            latestAvailableDate = latestAvailableDate,
-                            unavailableDateKeys = unavailableDateKeys
-                        )
-                        TextButton(
-                            onClick = {
-                                if (canConfirmSelected) {
-                                    onDateSelected(selectedDate)
-                                }
-                                onDismiss()
-                            },
-                            enabled = canConfirmSelected,
-                            colors = ButtonDefaults.textButtonColors(
-                                contentColor = primaryColor,
-                                disabledContentColor = primaryColor.copy(alpha = 0.35f)
-                            ),
-                            contentPadding = PaddingValues(horizontal = 10.dp, vertical = 6.dp),
-                            modifier = Modifier.testTag("date_picker_confirm_button")
-                        ) {
-                            Text(
-                                text = "Select",
-                                fontWeight = FontWeight.SemiBold
+                        if (isMultiSelectMode) {
+                            val selectedToDownload = multiSelectedDates.filter { date ->
+                                isEditionDateSelectable(
+                                    candidate = date,
+                                    earliestAvailableDate = earliestAvailableDate,
+                                    latestAvailableDate = latestAvailableDate,
+                                    unavailableDateKeys = unavailableDateKeys
+                                ) && !cachedDateKeys.contains(date.dateKey) &&
+                                    !downloadingDateKeys.contains(date.dateKey)
+                            }.sorted()
+                            val canConfirmDownload = selectedToDownload.isNotEmpty()
+                            Button(
+                                onClick = {
+                                    if (canConfirmDownload) {
+                                        onMultipleDatesDownload(selectedToDownload)
+                                        onDismiss()
+                                    }
+                                },
+                                enabled = canConfirmDownload,
+                                colors = ButtonDefaults.buttonColors(
+                                    containerColor = primaryColor,
+                                    contentColor = onAccentColor,
+                                    disabledContainerColor = primaryColor.copy(alpha = 0.25f),
+                                    disabledContentColor = onAccentColor.copy(alpha = 0.5f)
+                                ),
+                                contentPadding = PaddingValues(horizontal = 12.dp, vertical = 6.dp),
+                                shape = RoundedCornerShape(18.dp),
+                                modifier = Modifier.testTag("date_picker_download_selected_button")
+                            ) {
+                                Text(
+                                    text = if (canConfirmDownload) {
+                                        "Download (${selectedToDownload.size})"
+                                    } else {
+                                        "Download"
+                                    },
+                                    fontFamily = PlusJakartaFontFamily,
+                                    fontWeight = FontWeight.SemiBold,
+                                    fontSize = 13.sp,
+                                    maxLines = 1
+                                )
+                            }
+                        } else {
+                            val canConfirmSelected = isEditionDateSelectable(
+                                candidate = selectedDate,
+                                earliestAvailableDate = earliestAvailableDate,
+                                latestAvailableDate = latestAvailableDate,
+                                unavailableDateKeys = unavailableDateKeys
                             )
+                            TextButton(
+                                onClick = {
+                                    if (canConfirmSelected) {
+                                        onDateSelected(selectedDate)
+                                    }
+                                    onDismiss()
+                                },
+                                enabled = canConfirmSelected,
+                                colors = ButtonDefaults.textButtonColors(
+                                    contentColor = primaryColor,
+                                    disabledContentColor = primaryColor.copy(alpha = 0.35f)
+                                ),
+                                contentPadding = PaddingValues(horizontal = 10.dp, vertical = 6.dp),
+                                modifier = Modifier.testTag("date_picker_confirm_button")
+                            ) {
+                                Text(
+                                    text = "Select",
+                                    fontWeight = FontWeight.SemiBold
+                                )
+                            }
                         }
                     }
                 }
@@ -625,10 +790,11 @@ fun DatePickerModal(
 private fun CalendarDayCell(
     dayNumber: Int,
     isSelectable: Boolean,
+    isClickable: Boolean,
     isSelected: Boolean,
     isCached: Boolean,
+    isDownloading: Boolean,
     isLatest: Boolean,
-    isDarkTheme: Boolean,
     primaryColor: Color,
     onAccentColor: Color,
     onSurface: Color,
@@ -639,7 +805,7 @@ private fun CalendarDayCell(
         modifier = modifier
             .height(48.dp)
             .clip(CircleShape)
-            .clickable(enabled = isSelectable, onClick = onClick)
+            .clickable(enabled = isClickable, onClick = onClick)
             .testTag("calendar_day_$dayNumber"),
         contentAlignment = Alignment.Center
     ) {
@@ -655,14 +821,16 @@ private fun CalendarDayCell(
                 .size(34.dp)
                 .clip(CircleShape)
                 .then(
-                    if (isCached && isSelectable) {
-                        Modifier.background(CachedGreenFill)
-                    } else {
-                        Modifier
+                    when {
+                        isCached && isSelectable -> Modifier.background(CachedGreenFill)
+                        isDownloading && isSelectable -> Modifier
+                            .background(primaryColor.copy(alpha = 0.16f))
+                            .border(1.dp, primaryColor.copy(alpha = 0.55f), CircleShape)
+                        else -> Modifier
                     }
                 )
                 .then(
-                    if (isLatest && isSelectable) {
+                    if (isLatest && isSelectable && !isDownloading) {
                         Modifier.border(1.5.dp, primaryColor, CircleShape)
                     } else {
                         Modifier
@@ -677,9 +845,10 @@ private fun CalendarDayCell(
 
         val textColor = when {
             !isSelectable -> onSurface.copy(alpha = animatedAlpha)
-            isSelected && isCached -> if (isDarkTheme) CachedGreenInk else CachedGreenFill
+            isSelected && isCached -> CachedGreenFill
             isSelected -> onAccentColor
             isCached -> CachedGreenInk
+            isDownloading -> primaryColor
             isLatest -> primaryColor
             else -> onSurface.copy(alpha = animatedAlpha)
         }
@@ -692,7 +861,7 @@ private fun CalendarDayCell(
                 text = dayNumber.toString(),
                 fontFamily = PlusJakartaFontFamily,
                 fontSize = 13.sp,
-                fontWeight = if (isSelected || isCached || isLatest) FontWeight.Bold else FontWeight.Normal,
+                fontWeight = if (isSelected || isCached || isLatest || isDownloading) FontWeight.Bold else FontWeight.Normal,
                 color = textColor,
                 textAlign = TextAlign.Center
             )

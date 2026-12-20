@@ -129,7 +129,7 @@ fun PEDeskApp(viewModel: NewspaperViewModel) {
     val unavailableDateKeys by viewModel.unavailableDateKeys.collectAsStateWithLifecycle()
     val userSettings by viewModel.userSettings.collectAsStateWithLifecycle()
     val storageStats by viewModel.storageStats.collectAsStateWithLifecycle()
-    val pendingCellularDownloadDate by viewModel.pendingCellularDownloadDate.collectAsStateWithLifecycle()
+    val pendingCellularDownloadDates by viewModel.pendingCellularDownloadDates.collectAsStateWithLifecycle()
     val isHotDogEasterEggEnabled by viewModel.isHotDogEasterEggEnabled.collectAsStateWithLifecycle()
 
     var showDatePicker by remember { mutableStateOf(false) }
@@ -222,9 +222,14 @@ fun PEDeskApp(viewModel: NewspaperViewModel) {
         return
     }
 
-    val cellularPromptDate = pendingCellularDownloadDate
-    if (cellularPromptDate != null) {
+    val cellularPromptDates = pendingCellularDownloadDates
+    if (cellularPromptDates.isNotEmpty()) {
         val dialogAccent = if (LocalIsDarkTheme.current) NewsprintCream else MaterialTheme.colorScheme.primary
+        val promptMessage = if (cellularPromptDates.size == 1) {
+            "You're currently on mobile data. Full ${cellularPromptDates.first().formatCompactDisplay()} editions are typically 15–25 MB. Download this edition anyway?"
+        } else {
+            "You're currently on mobile data. Full editions are typically 15–25 MB each. Download these ${cellularPromptDates.size} editions anyway?"
+        }
         AlertDialog(
             onDismissRequest = { viewModel.dismissCellularDownloadPrompt() },
             icon = {
@@ -243,7 +248,7 @@ fun PEDeskApp(viewModel: NewspaperViewModel) {
             },
             text = {
                 Text(
-                    text = "You're currently on mobile data. Full ${cellularPromptDate.formatCompactDisplay()} editions are typically 15–25 MB. Download this edition anyway?",
+                    text = promptMessage,
                     fontFamily = PlusJakartaFontFamily,
                     fontSize = 14.sp
                 )
@@ -275,12 +280,16 @@ fun PEDeskApp(viewModel: NewspaperViewModel) {
             earliestAvailableDate = earliestAvailableDate,
             latestAvailableDate = latestAvailableDate,
             cachedDateKeys = cachedEditionDateKeys,
+            downloadingDateKeys = downloadProgressByDate.keys,
             unavailableDateKeys = unavailableDateKeys,
             onDisplayedMonthChanged = { year, month ->
                 viewModel.checkMonthAvailability(year, month)
             },
             onDateSelected = { newDate ->
                 viewModel.setDate(newDate)
+            },
+            onMultipleDatesDownload = { selectedDates ->
+                viewModel.downloadMultipleEditions(selectedDates)
             },
             onDismiss = { showDatePicker = false }
         )
