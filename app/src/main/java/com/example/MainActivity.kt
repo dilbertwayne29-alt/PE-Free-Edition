@@ -1,8 +1,13 @@
 package com.example
 
+import android.content.ActivityNotFoundException
+import android.content.Context
 import android.content.Intent
 import android.graphics.Color as AndroidColor
+import android.net.Uri
+import android.os.Build
 import android.os.Bundle
+import android.provider.Settings
 import android.widget.Toast
 import androidx.activity.ComponentActivity
 import androidx.activity.SystemBarStyle
@@ -33,11 +38,13 @@ import androidx.compose.material3.Button
 import androidx.compose.material3.ButtonDefaults
 import androidx.compose.material3.CircularProgressIndicator
 import androidx.compose.material3.Icon
+import androidx.compose.material3.LinearProgressIndicator
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.OutlinedButton
 import androidx.compose.material3.Surface
 import androidx.compose.material3.Text
 import androidx.compose.material3.TextButton
+import androidx.compose.ui.draw.clip
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.DisposableEffect
 import androidx.compose.runtime.LaunchedEffect
@@ -58,9 +65,14 @@ import androidx.lifecycle.LifecycleEventObserver
 import androidx.lifecycle.compose.LocalLifecycleOwner
 import androidx.lifecycle.compose.collectAsStateWithLifecycle
 import com.example.data.model.EditionDate
+import com.example.data.update.ApkDownloadState
+import com.example.data.update.GitHubUpdateChecker
+import com.example.data.update.UpdateCheckState
+import java.io.File
 import com.example.ui.components.DatePickerModal
 import com.example.ui.components.NewspaperReaderView
 import com.example.ui.components.PressEnterpriseHeader
+import com.example.ui.components.SearchResultsPanel
 import com.example.ui.components.SettingsScreen
 import com.example.ui.easteregg.FloppyHotDogHost
 import com.example.ui.theme.LocalIsDarkTheme
@@ -131,9 +143,19 @@ fun PEDeskApp(viewModel: NewspaperViewModel) {
     val storageStats by viewModel.storageStats.collectAsStateWithLifecycle()
     val pendingCellularDownloadDates by viewModel.pendingCellularDownloadDates.collectAsStateWithLifecycle()
     val isHotDogEasterEggEnabled by viewModel.isHotDogEasterEggEnabled.collectAsStateWithLifecycle()
+    val isSearchOpen by viewModel.isSearchOpen.collectAsStateWithLifecycle()
+    val searchQuery by viewModel.searchQuery.collectAsStateWithLifecycle()
+    val searchResults by viewModel.searchResults.collectAsStateWithLifecycle()
+    val isSearching by viewModel.isSearching.collectAsStateWithLifecycle()
+    val ocrIndexStatus by viewModel.ocrIndexStatus.collectAsStateWithLifecycle()
+    val updateCheckState by viewModel.updateCheckState.collectAsStateWithLifecycle()
+    val apkDownloadState by viewModel.apkDownloadState.collectAsStateWithLifecycle()
+    val showUpdatePromptDialog by viewModel.showUpdatePromptDialog.collectAsStateWithLifecycle()
 
     var showDatePicker by remember { mutableStateOf(false) }
     var showSettings by remember { mutableStateOf(false) }
+    var pendingInstallApkFile by remember { mutableStateOf<File?>(null) }
+    var showInstallPermissionDialog by remember { mutableStateOf(false) }
     val context = LocalContext.current
     val lifecycleOwner = LocalLifecycleOwner.current
 
@@ -173,11 +195,53 @@ fun PEDeskApp(viewModel: NewspaperViewModel) {
     val canGoPrevDay = prevAvailableDate != null
     val canGoNextDay = nextAvailableDate != null
 
-    // Pause release polling in background and refresh seamlessly on resume
+    fun openExternalUrl(url: String) {
+        try {
+            val intent = Intent(Intent.ACTION_VIEW, Uri.parse(url))
+            context.startActivity(intent)
+        } catch (_: ActivityNotFoundException) {
+            Toast.makeText(context, "No browser app found to open link.", Toast.LENGTH_SHORT).show()
+        }
+    }
+
+    fun tryLaunchApkInstaller(apkFile: File) {
+        if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.O &&
+            !context.packageManager.canRequestPackageInstalls()
+        ) {
+            pendingInstallApkFile = apkFile
+            showInstallPermissionDialog = true
+            return
+        }
+        pendingInstallApkFile = null
+        showInstallPermissionDialog = false
+        try {
+            context.startActivity(GitHubUpdateChecker.createInstallIntent(context, apkFile))
+        } catch (_: Exception) {
+            Toast.makeText(context, "Could not launch the Android installer.", Toast.LENGTH_SHORT).show()
+        }
+    }
+
+    // Pause release polling in background and refresh seamlessly on resume; also resume pending APK install
     DisposableEffect(lifecycleOwner) {
         val observer = LifecycleEventObserver { _, event ->
             when (event) {
-                Lifecycle.Event.ON_RESUME -> viewModel.setAppInForeground(true)
+                Lifecycle.Event.ON_RESUME -> {
+                    viewModel.setAppInForeground(true)
+                    val pendingFile = pendingInstallApkFile
+                    if (pendingFile != null &&
+                        pendingFile.exists() &&
+                        (Build.VERSION.SDK_INT < Build.VERSION_CODES.O ||
+                            context.packageManager.canRequestPackageInstalls())
+                    ) {
+                        showInstallPermissionDialog = false
+                        pendingInstallApkFile = null
+                        try {
+                            context.startActivity(GitHubUpdateChecker.createInstallIntent(context, pendingFile))
+                        } catch (_: Exception) {
+                            Toast.makeText(context, "Could not launch the Android installer.", Toast.LENGTH_SHORT).show()
+                        }
+                    }
+                }
                 Lifecycle.Event.ON_PAUSE -> viewModel.setAppInForeground(false)
                 else -> Unit
             }
@@ -194,24 +258,259 @@ fun PEDeskApp(viewModel: NewspaperViewModel) {
         }
     }
 
-    // Pressing system Back closes Settings first, or exits reading mode back to front-page browse mode
+    LaunchedEffect(Unit) {
+        viewModel.installApkEvent.collect { apkFile ->
+            tryLaunchApkInstaller(apkFile)
+        }
+    }
+
+    // Pressing system Back closes Settings first, then Search, then exits reading mode
     BackHandler(enabled = showSettings) {
         showSettings = false
     }
-    BackHandler(enabled = !showSettings && isViewingPaper) {
+    BackHandler(enabled = !showSettings && isSearchOpen) {
+        viewModel.closeSearch()
+    }
+    BackHandler(enabled = !showSettings && !isSearchOpen && isViewingPaper) {
         viewModel.exitPaperView()
+    }
+
+    if (showInstallPermissionDialog) {
+        val dialogAccent = if (LocalIsDarkTheme.current) NewsprintCream else MaterialTheme.colorScheme.primary
+        AlertDialog(
+            onDismissRequest = {
+                showInstallPermissionDialog = false
+            },
+            title = {
+                Text(
+                    text = "Allow app updates",
+                    fontFamily = PlayfairFontFamily,
+                    fontWeight = FontWeight.Bold
+                )
+            },
+            text = {
+                Text(
+                    text = "To install the downloaded update directly, turn on \"Allow from this source\" for PE Desk in Android Settings. Once enabled, you'll be returned to the installer automatically.",
+                    fontFamily = PlusJakartaFontFamily,
+                    fontSize = 14.sp
+                )
+            },
+            confirmButton = {
+                Button(
+                    onClick = {
+                        showInstallPermissionDialog = false
+                        if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.O) {
+                            try {
+                                val intent = Intent(
+                                    Settings.ACTION_MANAGE_UNKNOWN_APP_SOURCES,
+                                    Uri.parse("package:${context.packageName}")
+                                )
+                                context.startActivity(intent)
+                            } catch (_: ActivityNotFoundException) {
+                                Toast.makeText(context, "Open Android Settings to allow installs.", Toast.LENGTH_SHORT).show()
+                            }
+                        }
+                    },
+                    border = BorderStroke(1.5.dp, MaterialTheme.colorScheme.onPrimaryContainer),
+                    modifier = Modifier.testTag("install_permission_open_settings_btn")
+                ) {
+                    Text("Open Settings")
+                }
+            },
+            dismissButton = {
+                TextButton(
+                    onClick = {
+                        showInstallPermissionDialog = false
+                        pendingInstallApkFile = null
+                    },
+                    colors = ButtonDefaults.textButtonColors(contentColor = dialogAccent),
+                    modifier = Modifier.testTag("install_permission_cancel_btn")
+                ) {
+                    Text("Cancel")
+                }
+            }
+        )
+    }
+
+    val availableUpdate = updateCheckState as? UpdateCheckState.UpdateAvailable
+    if (!showSettings && !showInstallPermissionDialog && showUpdatePromptDialog && availableUpdate != null) {
+        val dialogAccent = if (LocalIsDarkTheme.current) NewsprintCream else MaterialTheme.colorScheme.primary
+        val release = availableUpdate.release
+        val hasDirectApk = !release.apkDownloadUrl.isNullOrBlank()
+        AlertDialog(
+            onDismissRequest = {
+                if (apkDownloadState !is ApkDownloadState.Downloading) {
+                    viewModel.dismissUpdatePromptDialog()
+                }
+            },
+            title = {
+                Text(
+                    text = "Update available",
+                    fontFamily = PlayfairFontFamily,
+                    fontWeight = FontWeight.Bold
+                )
+            },
+            text = {
+                Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
+                    Text(
+                        text = availableUpdate.summary,
+                        fontFamily = PlusJakartaFontFamily,
+                        fontSize = 14.sp
+                    )
+                    val assetDetails = listOfNotNull(
+                        release.apkAssetName,
+                        release.formatApkSize()
+                    ).joinToString(" · ")
+                    if (assetDetails.isNotEmpty()) {
+                        Text(
+                            text = assetDetails,
+                            fontFamily = PlusJakartaFontFamily,
+                            fontSize = 12.sp,
+                            color = MaterialTheme.colorScheme.onSurfaceVariant
+                        )
+                    }
+                    if (release.body.isNotBlank()) {
+                        Text(
+                            text = release.body,
+                            fontFamily = PlusJakartaFontFamily,
+                            fontSize = 12.5.sp,
+                            color = MaterialTheme.colorScheme.onSurfaceVariant,
+                            maxLines = 4
+                        )
+                    }
+                    if (apkDownloadState is ApkDownloadState.Downloading) {
+                        val dl = apkDownloadState as ApkDownloadState.Downloading
+                        Spacer(modifier = Modifier.height(4.dp))
+                        val progress = dl.progress
+                        if (progress != null) {
+                            LinearProgressIndicator(
+                                progress = { progress },
+                                color = MaterialTheme.colorScheme.primary,
+                                trackColor = MaterialTheme.colorScheme.outline.copy(alpha = 0.25f),
+                                modifier = Modifier
+                                    .fillMaxWidth()
+                                    .height(6.dp)
+                                    .clip(RoundedCornerShape(3.dp))
+                            )
+                        } else {
+                            LinearProgressIndicator(
+                                color = MaterialTheme.colorScheme.primary,
+                                trackColor = MaterialTheme.colorScheme.outline.copy(alpha = 0.25f),
+                                modifier = Modifier
+                                    .fillMaxWidth()
+                                    .height(6.dp)
+                                    .clip(RoundedCornerShape(3.dp))
+                            )
+                        }
+                        val pctText = dl.progress?.let { " (${(it * 100).toInt()}%)" }.orEmpty()
+                        Text(
+                            text = "Downloading update…$pctText",
+                            fontFamily = PlusJakartaFontFamily,
+                            fontSize = 12.sp,
+                            color = MaterialTheme.colorScheme.onSurfaceVariant
+                        )
+                    } else if (apkDownloadState is ApkDownloadState.Failed) {
+                        Text(
+                            text = (apkDownloadState as ApkDownloadState.Failed).message,
+                            fontFamily = PlusJakartaFontFamily,
+                            fontSize = 12.sp,
+                            color = MaterialTheme.colorScheme.error
+                        )
+                    }
+                }
+            },
+            confirmButton = {
+                when (val dl = apkDownloadState) {
+                    is ApkDownloadState.Downloading -> {
+                        TextButton(
+                            onClick = { viewModel.cancelApkDownload() },
+                            colors = ButtonDefaults.textButtonColors(contentColor = dialogAccent),
+                            modifier = Modifier.testTag("update_prompt_cancel_download_btn")
+                        ) {
+                            Text("Cancel")
+                        }
+                    }
+                    is ApkDownloadState.ReadyToInstall -> {
+                        Button(
+                            onClick = { viewModel.installDownloadedApk(dl.apkFile) },
+                            border = BorderStroke(1.5.dp, MaterialTheme.colorScheme.onPrimaryContainer),
+                            modifier = Modifier.testTag("update_prompt_install_btn")
+                        ) {
+                            Text("Install Update")
+                        }
+                    }
+                    else -> {
+                        if (hasDirectApk) {
+                            Button(
+                                onClick = { viewModel.downloadAndInstallUpdate(release) },
+                                border = BorderStroke(1.5.dp, MaterialTheme.colorScheme.onPrimaryContainer),
+                                modifier = Modifier.testTag("update_prompt_download_btn")
+                            ) {
+                                Text("Download & Install")
+                            }
+                        } else {
+                            Button(
+                                onClick = {
+                                    viewModel.dismissUpdatePromptDialog()
+                                    openExternalUrl(release.htmlUrl)
+                                },
+                                border = BorderStroke(1.5.dp, MaterialTheme.colorScheme.onPrimaryContainer),
+                                modifier = Modifier.testTag("update_prompt_open_github_btn")
+                            ) {
+                                Text("Open on GitHub")
+                            }
+                        }
+                    }
+                }
+            },
+            dismissButton = {
+                if (apkDownloadState !is ApkDownloadState.Downloading) {
+                    Row(horizontalArrangement = Arrangement.spacedBy(4.dp)) {
+                        if (hasDirectApk) {
+                            TextButton(
+                                onClick = {
+                                    viewModel.dismissUpdatePromptDialog()
+                                    openExternalUrl(release.htmlUrl)
+                                },
+                                colors = ButtonDefaults.textButtonColors(contentColor = dialogAccent),
+                                modifier = Modifier.testTag("update_prompt_github_btn")
+                            ) {
+                                Text("GitHub")
+                            }
+                        }
+                        TextButton(
+                            onClick = { viewModel.dismissUpdatePromptDialog() },
+                            colors = ButtonDefaults.textButtonColors(contentColor = dialogAccent),
+                            modifier = Modifier.testTag("update_prompt_later_btn")
+                        ) {
+                            Text("Not Now")
+                        }
+                    }
+                }
+            }
+        )
     }
 
     if (showSettings) {
         SettingsScreen(
             settings = userSettings,
             storageStats = storageStats,
+            updateCheckState = updateCheckState,
+            apkDownloadState = apkDownloadState,
             onSelectThemeMode = { mode -> viewModel.setThemeMode(mode) },
             onToggleWifiOnlyDownloads = { enabled -> viewModel.setWifiOnlyDownloads(enabled) },
             onToggleRememberLastPage = { enabled -> viewModel.setRememberLastPagePerEdition(enabled) },
-            onPickDownloadFolder = { folderPickerLauncher.launch(null) },
+            onPickDownloadFolder = {
+                folderPickerLauncher.launch(viewModel.getDefaultDownloadsInitialUri())
+            },
             onResetDownloadFolder = { viewModel.resetDownloadFolderToDefault() },
             onClearTemporaryCache = { viewModel.clearTemporaryCache() },
+            onGitHubRepoChange = { repo -> viewModel.setGitHubRepo(repo) },
+            onCheckForUpdates = { repo -> viewModel.checkForGitHubUpdates(repo) },
+            onDownloadAndInstallUpdate = { release -> viewModel.downloadAndInstallUpdate(release) },
+            onCancelUpdateDownload = { viewModel.cancelApkDownload() },
+            onInstallDownloadedApk = { apkFile -> viewModel.installDownloadedApk(apkFile) },
+            onOpenExternalUrl = { url -> openExternalUrl(url) },
             onLogoTap = {
                 if (viewModel.onAboutLogoTapped()) {
                     showSettings = false
@@ -306,12 +605,17 @@ fun PEDeskApp(viewModel: NewspaperViewModel) {
                 .testTag("pe_desk_main_scaffold")
         ) {
         Column(modifier = Modifier.fillMaxSize()) {
-            // Top header: Centered masthead + upper-right Settings gear, and Prev/Back | Date | Next row
+            // Top header: Centered masthead + upper-right Search & Settings, and Prev/Back | Date | Next row
             PressEnterpriseHeader(
                 currentDate = currentDate,
                 isViewingPaper = isViewingPaper,
                 canGoPrev = canGoPrevDay,
                 canGoNext = canGoNextDay,
+                isSearchOpen = isSearchOpen,
+                searchQuery = searchQuery,
+                onOpenSearch = { viewModel.openSearch() },
+                onCloseSearch = { viewModel.closeSearch() },
+                onSearchQueryChange = { viewModel.updateSearchQuery(it) },
                 onPrevDay = { viewModel.walkDay(-1) },
                 onNextDay = { viewModel.walkDay(1) },
                 onExitReadingMode = { viewModel.exitPaperView() },
@@ -322,7 +626,8 @@ fun PEDeskApp(viewModel: NewspaperViewModel) {
                 onOpenSettings = {
                     viewModel.refreshStorageStats()
                     showSettings = true
-                }
+                },
+                hasUpdateAvailable = updateCheckState is UpdateCheckState.UpdateAvailable
             )
 
             Box(
@@ -450,6 +755,20 @@ fun PEDeskApp(viewModel: NewspaperViewModel) {
                             modifier = Modifier.fillMaxSize()
                         )
                     }
+                }
+
+                if (isSearchOpen) {
+                    SearchResultsPanel(
+                        query = searchQuery,
+                        results = searchResults,
+                        isSearching = isSearching,
+                        indexStatus = ocrIndexStatus,
+                        downloadedEditionCount = cachedEditionDateKeys.size,
+                        onResultClick = { date, page ->
+                            viewModel.openEditionAtPage(date, page)
+                        },
+                        modifier = Modifier.fillMaxSize()
+                    )
                 }
             }
         }

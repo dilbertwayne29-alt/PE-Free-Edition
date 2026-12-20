@@ -3,6 +3,7 @@ package com.example.data.prefs
 import android.content.Context
 import android.net.Uri
 import android.provider.DocumentsContract
+import com.example.data.update.GitHubUpdateChecker
 
 enum class AppThemeMode(val storageKey: String, val label: String) {
     LIGHT("light", "Light"),
@@ -21,7 +22,8 @@ data class UserSettings(
     val customDownloadTreeUri: String? = null,
     val downloadFolderDisplayName: String = DEFAULT_DOWNLOAD_FOLDER_LABEL,
     val wifiOnlyDownloads: Boolean = true,
-    val rememberLastPagePerEdition: Boolean = false
+    val rememberLastPagePerEdition: Boolean = false,
+    val githubRepo: String = GitHubUpdateChecker.DEFAULT_GITHUB_REPO
 ) {
     val isUsingCustomFolder: Boolean
         get() = !customDownloadTreeUri.isNullOrBlank()
@@ -47,12 +49,16 @@ class AppPreferences(context: Context) {
         }
         val wifiOnlyDownloads = prefs.getBoolean(KEY_WIFI_ONLY_DOWNLOADS, true)
         val rememberLastPage = prefs.getBoolean(KEY_REMEMBER_LAST_PAGE, false)
+        val githubRepo = prefs.getString(KEY_GITHUB_REPO, null)
+            ?.takeIf { it.isNotBlank() }
+            ?: GitHubUpdateChecker.DEFAULT_GITHUB_REPO
         return UserSettings(
             themeMode = themeMode,
             customDownloadTreeUri = treeUri,
             downloadFolderDisplayName = displayName,
             wifiOnlyDownloads = wifiOnlyDownloads,
-            rememberLastPagePerEdition = rememberLastPage
+            rememberLastPagePerEdition = rememberLastPage,
+            githubRepo = githubRepo
         )
     }
 
@@ -96,6 +102,11 @@ class AppPreferences(context: Context) {
         return loadSettings()
     }
 
+    fun setGitHubRepo(repo: String): UserSettings {
+        prefs.edit().putString(KEY_GITHUB_REPO, repo.trim()).apply()
+        return loadSettings()
+    }
+
     companion object {
         private const val PREFS_NAME = "pe_desk_user_settings"
         private const val KEY_THEME_MODE = "theme_mode"
@@ -104,6 +115,7 @@ class AppPreferences(context: Context) {
         private const val KEY_WIFI_ONLY_DOWNLOADS = "wifi_only_downloads"
         private const val KEY_REMEMBER_LAST_PAGE = "remember_last_page_per_edition"
         private const val KEY_EDITION_LAST_PAGE_PREFIX = "edition_last_page_"
+        private const val KEY_GITHUB_REPO = "github_update_repo"
 
         fun formatTreeUriDisplayName(treeUri: Uri): String {
             return try {

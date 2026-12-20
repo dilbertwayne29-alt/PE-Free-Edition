@@ -39,6 +39,10 @@ class PdfStorageManager(private val context: Context) {
         }
     }
 
+    fun buildDefaultDownloadsInitialUri(): Uri {
+        return Uri.parse("content://com.android.externalstorage.documents/document/primary%3ADownload%2FPE%20Desk")
+    }
+
     fun pdfFileName(date: EditionDate): String = "PE-${date.dateKey}.pdf"
 
     fun parseDateKeyFromFileName(name: String?): String? {

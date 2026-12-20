@@ -2,6 +2,7 @@ package com.example.data.repository
 
 import android.content.Context
 import android.graphics.pdf.PdfRenderer
+import android.net.Uri
 import android.os.ParcelFileDescriptor
 import coil.Coil
 import coil.request.CachePolicy
@@ -627,6 +628,8 @@ class NewspaperRepository(private val context: Context) {
     fun getAllCachedPdfDateKeys(): Set<String> {
         return pdfStorageManager.getAllAvailableDateKeys(userPreferences.loadSettings())
     }
+
+    fun getDefaultDownloadsInitialUri(): Uri = pdfStorageManager.buildDefaultDownloadsInitialUri()
 
     fun readPdfPageCount(pdfFile: File): Int {
         var pfd: ParcelFileDescriptor? = null

@@ -1,0 +1,386 @@
+package com.example.ui.components
+
+import androidx.compose.animation.AnimatedVisibility
+import androidx.compose.animation.fadeIn
+import androidx.compose.animation.fadeOut
+import androidx.compose.foundation.BorderStroke
+import androidx.compose.foundation.background
+import androidx.compose.foundation.clickable
+import androidx.compose.foundation.layout.Arrangement
+import androidx.compose.foundation.layout.Box
+import androidx.compose.foundation.layout.Column
+import androidx.compose.foundation.layout.PaddingValues
+import androidx.compose.foundation.layout.Row
+import androidx.compose.foundation.layout.Spacer
+import androidx.compose.foundation.layout.WindowInsets
+import androidx.compose.foundation.layout.fillMaxSize
+import androidx.compose.foundation.layout.fillMaxWidth
+import androidx.compose.foundation.layout.height
+import androidx.compose.foundation.layout.imePadding
+import androidx.compose.foundation.layout.navigationBars
+import androidx.compose.foundation.layout.padding
+import androidx.compose.foundation.layout.size
+import androidx.compose.foundation.layout.width
+import androidx.compose.foundation.layout.windowInsetsPadding
+import androidx.compose.foundation.lazy.LazyColumn
+import androidx.compose.foundation.lazy.items
+import androidx.compose.foundation.shape.RoundedCornerShape
+import androidx.compose.material.icons.Icons
+import androidx.compose.material.icons.outlined.Description
+import androidx.compose.material.icons.outlined.Download
+import androidx.compose.material.icons.outlined.Search
+import androidx.compose.material.icons.outlined.SearchOff
+import androidx.compose.material3.CircularProgressIndicator
+import androidx.compose.material3.Icon
+import androidx.compose.material3.LinearProgressIndicator
+import androidx.compose.material3.MaterialTheme
+import androidx.compose.material3.Surface
+import androidx.compose.material3.Text
+import androidx.compose.runtime.Composable
+import androidx.compose.runtime.remember
+import androidx.compose.ui.Alignment
+import androidx.compose.ui.Modifier
+import androidx.compose.ui.draw.clip
+import androidx.compose.ui.graphics.Color
+import androidx.compose.ui.platform.testTag
+import androidx.compose.ui.text.SpanStyle
+import androidx.compose.ui.text.buildAnnotatedString
+import androidx.compose.ui.text.font.FontWeight
+import androidx.compose.ui.text.style.TextAlign
+import androidx.compose.ui.unit.dp
+import androidx.compose.ui.unit.sp
+import com.example.data.model.EditionDate
+import com.example.data.search.OcrIndexStatus
+import com.example.data.search.SearchResultItem
+import com.example.ui.theme.LocalIsDarkTheme
+import com.example.ui.theme.NewsprintCream
+import com.example.ui.theme.PlayfairFontFamily
+import com.example.ui.theme.PlusJakartaFontFamily
+
+@Composable
+fun SearchResultsPanel(
+    query: String,
+    results: List<SearchResultItem>,
+    isSearching: Boolean,
+    indexStatus: OcrIndexStatus,
+    downloadedEditionCount: Int,
+    onResultClick: (date: EditionDate, pageNumber: Int) -> Unit,
+    modifier: Modifier = Modifier
+) {
+    val isDarkTheme = LocalIsDarkTheme.current
+    val accentColor = if (isDarkTheme) NewsprintCream else MaterialTheme.colorScheme.primary
+    val highlightBg = if (isDarkTheme) {
+        MaterialTheme.colorScheme.tertiary.copy(alpha = 0.28f)
+    } else {
+        MaterialTheme.colorScheme.primary.copy(alpha = 0.16f)
+    }
+    val highlightInk = if (isDarkTheme) {
+        MaterialTheme.colorScheme.tertiary
+    } else {
+        MaterialTheme.colorScheme.primary
+    }
+
+    val distinctEditionCount = remember(results) {
+        results.map { it.date.dateKey }.toSet().size
+    }
+
+    Surface(
+        color = MaterialTheme.colorScheme.background,
+        modifier = modifier
+            .fillMaxSize()
+            .windowInsetsPadding(WindowInsets.navigationBars)
+            .imePadding()
+            .testTag("ocr_search_results_panel")
+    ) {
+        Column(modifier = Modifier.fillMaxSize()) {
+            // Live background OCR indexing status banner
+            AnimatedVisibility(
+                visible = indexStatus.isIndexing,
+                enter = fadeIn(),
+                exit = fadeOut()
+            ) {
+                Surface(
+                    color = MaterialTheme.colorScheme.surfaceVariant,
+                    shape = RoundedCornerShape(12.dp),
+                    border = BorderStroke(1.dp, MaterialTheme.colorScheme.outline.copy(alpha = 0.55f)),
+                    modifier = Modifier
+                        .fillMaxWidth()
+                        .padding(horizontal = 16.dp, vertical = 10.dp)
+                        .testTag("ocr_indexing_banner")
+                ) {
+                    Column(modifier = Modifier.padding(horizontal = 14.dp, vertical = 10.dp)) {
+                        val dateLabel = indexStatus.currentDate?.formatCompactDisplay() ?: "edition"
+                        val totalPages = indexStatus.totalPagesInEdition.coerceAtLeast(1)
+                        val progress = (indexStatus.currentPage.toFloat() / totalPages.toFloat()).coerceIn(0f, 1f)
+                        Row(
+                            modifier = Modifier.fillMaxWidth(),
+                            horizontalArrangement = Arrangement.SpaceBetween,
+                            verticalAlignment = Alignment.CenterVertically
+                        ) {
+                            Text(
+                                text = "Scanning $dateLabel (${indexStatus.indexedEditionCount + 1}/${indexStatus.totalDownloadedEditionCount})",
+                                fontFamily = PlusJakartaFontFamily,
+                                fontWeight = FontWeight.SemiBold,
+                                fontSize = 12.5.sp,
+                                color = MaterialTheme.colorScheme.onSurface
+                            )
+                            Text(
+                                text = "Page ${indexStatus.currentPage}/$totalPages",
+                                fontFamily = PlusJakartaFontFamily,
+                                fontSize = 12.sp,
+                                color = MaterialTheme.colorScheme.onSurfaceVariant
+                            )
+                        }
+                        Spacer(modifier = Modifier.height(6.dp))
+                        LinearProgressIndicator(
+                            progress = { progress },
+                            color = MaterialTheme.colorScheme.primary,
+                            trackColor = MaterialTheme.colorScheme.outline.copy(alpha = 0.35f),
+                            modifier = Modifier
+                                .fillMaxWidth()
+                                .height(4.dp)
+                                .clip(RoundedCornerShape(2.dp))
+                        )
+                    }
+                }
+            }
+
+            when {
+                downloadedEditionCount == 0 && !indexStatus.isIndexing -> {
+                    SearchEmptyState(
+                        icon = Icons.Outlined.Download,
+                        title = "No downloaded editions yet",
+                        subtitle = "Download one or more editions first to search headlines, stories, and names offline with OCR.",
+                        tint = accentColor
+                    )
+                }
+
+                query.trim().isEmpty() -> {
+                    val indexedCount = indexStatus.indexedEditionCount
+                    val statusLine = when {
+                        indexStatus.isIndexing ->
+                            "Scanning downloaded papers in the background — results will appear as pages finish."
+                        indexedCount == 1 ->
+                            "Ready to search 1 indexed edition. Mid-word line breaks, hyphens, and multi-column stories are joined automatically."
+                        indexedCount > 1 ->
+                            "Ready to search $indexedCount indexed editions. Mid-word line breaks, hyphens, and multi-column stories are joined automatically."
+                        else ->
+                            "Type a word, name, or phrase to search across all downloaded editions offline."
+                    }
+                    SearchEmptyState(
+                        icon = Icons.Outlined.Search,
+                        title = "Search downloaded editions",
+                        subtitle = statusLine,
+                        tint = accentColor
+                    )
+                }
+
+                isSearching -> {
+                    Box(
+                        modifier = Modifier
+                            .fillMaxWidth()
+                            .weight(1f),
+                        contentAlignment = Alignment.Center
+                    ) {
+                        CircularProgressIndicator(
+                            color = MaterialTheme.colorScheme.primary,
+                            modifier = Modifier.size(32.dp)
+                        )
+                    }
+                }
+
+                results.isEmpty() -> {
+                    val subtitle = if (indexStatus.isIndexing) {
+                        "No matches in finished pages yet. More downloaded editions are still being scanned."
+                    } else {
+                        "Try a shorter word, name, or different spelling."
+                    }
+                    SearchEmptyState(
+                        icon = Icons.Outlined.SearchOff,
+                        title = "No matches for \"${query.trim()}\"",
+                        subtitle = subtitle,
+                        tint = MaterialTheme.colorScheme.onSurfaceVariant
+                    )
+                }
+
+                else -> {
+                    LazyColumn(
+                        modifier = Modifier
+                            .fillMaxWidth()
+                            .weight(1f)
+                            .testTag("ocr_search_results_list"),
+                        contentPadding = PaddingValues(horizontal = 16.dp, vertical = 12.dp),
+                        verticalArrangement = Arrangement.spacedBy(10.dp)
+                    ) {
+                        item(key = "results_summary") {
+                            val pageWord = if (results.size == 1) "page" else "pages"
+                            val editionWord = if (distinctEditionCount == 1) "edition" else "editions"
+                            Text(
+                                text = "${results.size} matching $pageWord across $distinctEditionCount $editionWord",
+                                fontFamily = PlusJakartaFontFamily,
+                                fontSize = 12.sp,
+                                fontWeight = FontWeight.SemiBold,
+                                color = MaterialTheme.colorScheme.onSurfaceVariant,
+                                modifier = Modifier.padding(start = 2.dp, bottom = 2.dp)
+                            )
+                        }
+
+                        items(
+                            items = results,
+                            key = { "${it.date.dateKey}_p${it.pageNumber}" }
+                        ) { item ->
+                            SearchResultCard(
+                                item = item,
+                                highlightBg = highlightBg,
+                                highlightInk = highlightInk,
+                                onClick = { onResultClick(item.date, item.pageNumber) }
+                            )
+                        }
+                    }
+                }
+            }
+        }
+    }
+}
+
+@Composable
+private fun SearchResultCard(
+    item: SearchResultItem,
+    highlightBg: Color,
+    highlightInk: Color,
+    onClick: () -> Unit
+) {
+    val cardShape = RoundedCornerShape(14.dp)
+    val annotatedSnippet = remember(item.snippet, item.highlightRanges, highlightBg, highlightInk) {
+        buildAnnotatedString {
+            append(item.snippet)
+            item.highlightRanges.forEach { range ->
+                val safeStart = range.first.coerceIn(0, item.snippet.length)
+                val safeEnd = (range.last + 1).coerceIn(safeStart, item.snippet.length)
+                if (safeStart < safeEnd) {
+                    addStyle(
+                        style = SpanStyle(
+                            background = highlightBg,
+                            color = highlightInk,
+                            fontWeight = FontWeight.Bold
+                        ),
+                        start = safeStart,
+                        end = safeEnd
+                    )
+                }
+            }
+        }
+    }
+
+    Surface(
+        color = MaterialTheme.colorScheme.surface,
+        shape = cardShape,
+        border = BorderStroke(1.dp, MaterialTheme.colorScheme.outline.copy(alpha = 0.65f)),
+        modifier = Modifier
+            .fillMaxWidth()
+            .clip(cardShape)
+            .clickable(onClick = onClick)
+            .testTag("ocr_search_result_${item.date.dateKey}_p${item.pageNumber}")
+    ) {
+        Column(modifier = Modifier.padding(horizontal = 14.dp, vertical = 12.dp)) {
+            Row(
+                modifier = Modifier.fillMaxWidth(),
+                horizontalArrangement = Arrangement.SpaceBetween,
+                verticalAlignment = Alignment.CenterVertically
+            ) {
+                Text(
+                    text = item.date.formatShortDisplay(),
+                    fontFamily = PlayfairFontFamily,
+                    fontWeight = FontWeight.Bold,
+                    fontSize = 15.sp,
+                    color = MaterialTheme.colorScheme.onSurface
+                )
+
+                Surface(
+                    color = MaterialTheme.colorScheme.primary,
+                    shape = RoundedCornerShape(12.dp)
+                ) {
+                    Text(
+                        text = "Page ${item.pageNumber}",
+                        fontFamily = PlusJakartaFontFamily,
+                        fontWeight = FontWeight.SemiBold,
+                        fontSize = 11.5.sp,
+                        color = MaterialTheme.colorScheme.onPrimary,
+                        modifier = Modifier.padding(horizontal = 9.dp, vertical = 3.dp)
+                    )
+                }
+            }
+
+            Spacer(modifier = Modifier.height(6.dp))
+
+            Text(
+                text = annotatedSnippet,
+                fontFamily = PlusJakartaFontFamily,
+                fontSize = 13.5.sp,
+                lineHeight = 19.sp,
+                color = MaterialTheme.colorScheme.onSurfaceVariant
+            )
+
+            Spacer(modifier = Modifier.height(6.dp))
+
+            Row(verticalAlignment = Alignment.CenterVertically) {
+                Icon(
+                    imageVector = Icons.Outlined.Description,
+                    contentDescription = null,
+                    tint = MaterialTheme.colorScheme.onSurfaceVariant.copy(alpha = 0.7f),
+                    modifier = Modifier.size(13.dp)
+                )
+                Spacer(modifier = Modifier.width(4.dp))
+                val matchLabel = if (item.matchCount == 1) "1 match" else "${item.matchCount} matches"
+                Text(
+                    text = "$matchLabel · Tap to open page ${item.pageNumber}",
+                    fontFamily = PlusJakartaFontFamily,
+                    fontSize = 11.sp,
+                    color = MaterialTheme.colorScheme.onSurfaceVariant.copy(alpha = 0.78f)
+                )
+            }
+        }
+    }
+}
+
+@Composable
+private fun SearchEmptyState(
+    icon: androidx.compose.ui.graphics.vector.ImageVector,
+    title: String,
+    subtitle: String,
+    tint: Color
+) {
+    Box(
+        modifier = Modifier
+            .fillMaxSize()
+            .padding(horizontal = 28.dp),
+        contentAlignment = Alignment.Center
+    ) {
+        Column(horizontalAlignment = Alignment.CenterHorizontally) {
+            Icon(
+                imageVector = icon,
+                contentDescription = null,
+                tint = tint.copy(alpha = 0.85f),
+                modifier = Modifier.size(40.dp)
+            )
+            Spacer(modifier = Modifier.height(12.dp))
+            Text(
+                text = title,
+                fontFamily = PlayfairFontFamily,
+                fontWeight = FontWeight.Bold,
+                fontSize = 18.sp,
+                color = MaterialTheme.colorScheme.onSurface,
+                textAlign = TextAlign.Center
+            )
+            Spacer(modifier = Modifier.height(6.dp))
+            Text(
+                text = subtitle,
+                fontFamily = PlusJakartaFontFamily,
+                fontSize = 13.sp,
+                lineHeight = 19.sp,
+                color = MaterialTheme.colorScheme.onSurfaceVariant,
+                textAlign = TextAlign.Center
+            )
+        }
+    }
+}

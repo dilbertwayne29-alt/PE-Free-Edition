@@ -7,13 +7,23 @@ import android.net.NetworkCapabilities
 import android.net.Uri
 import androidx.lifecycle.AndroidViewModel
 import androidx.lifecycle.viewModelScope
+import com.example.PEDashApplication
 import com.example.data.model.EditionDate
 import com.example.data.model.EditionInfo
 import com.example.data.prefs.AppPreferences
 import com.example.data.prefs.AppThemeMode
 import com.example.data.prefs.UserSettings
 import com.example.data.repository.NewspaperRepository
+import com.example.data.search.OcrIndexStatus
+import com.example.data.search.OcrIndexer
+import com.example.data.search.OcrSearchDatabase
+import com.example.data.search.SearchResultItem
 import com.example.data.storage.StorageStats
+import com.example.data.update.ApkDownloadState
+import com.example.data.update.GitHubReleaseInfo
+import com.example.data.update.GitHubUpdateChecker
+import com.example.data.update.UpdateCheckState
+import okhttp3.OkHttpClient
 import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.Job
@@ -28,8 +38,11 @@ import kotlinx.coroutines.flow.asStateFlow
 import kotlinx.coroutines.flow.update
 import kotlinx.coroutines.isActive
 import kotlinx.coroutines.launch
+import kotlinx.coroutines.sync.Mutex
 import kotlinx.coroutines.sync.Semaphore
+import kotlinx.coroutines.sync.withLock
 import kotlinx.coroutines.sync.withPermit
+import kotlinx.coroutines.withContext
 import java.io.File
 import java.util.Calendar
 import java.util.TimeZone
@@ -53,6 +66,42 @@ class NewspaperViewModel(application: Application) : AndroidViewModel(applicatio
 
     private val repository = NewspaperRepository(application)
     private val userPreferences = AppPreferences(application)
+    private val okHttpClient: OkHttpClient =
+        (application as? PEDashApplication)?.okHttpClient ?: OkHttpClient()
+    private val updateChecker = GitHubUpdateChecker(application, okHttpClient)
+    private val ocrDatabase = OcrSearchDatabase(application)
+    private val ocrIndexer = OcrIndexer(ocrDatabase)
+    private val ocrIndexMutex = Mutex()
+
+    private val _updateCheckState = MutableStateFlow<UpdateCheckState>(UpdateCheckState.Idle)
+    val updateCheckState: StateFlow<UpdateCheckState> = _updateCheckState.asStateFlow()
+
+    private val _apkDownloadState = MutableStateFlow<ApkDownloadState>(ApkDownloadState.Idle)
+    val apkDownloadState: StateFlow<ApkDownloadState> = _apkDownloadState.asStateFlow()
+
+    private val _showUpdatePromptDialog = MutableStateFlow(false)
+    val showUpdatePromptDialog: StateFlow<Boolean> = _showUpdatePromptDialog.asStateFlow()
+
+    private val _installApkEvent = MutableSharedFlow<File>(extraBufferCapacity = 2)
+    val installApkEvent: SharedFlow<File> = _installApkEvent.asSharedFlow()
+
+    private var apkDownloadJob: Job? = null
+    private var dismissedUpdatePromptKey: String? = null
+
+    private val _isSearchOpen = MutableStateFlow(false)
+    val isSearchOpen: StateFlow<Boolean> = _isSearchOpen.asStateFlow()
+
+    private val _searchQuery = MutableStateFlow("")
+    val searchQuery: StateFlow<String> = _searchQuery.asStateFlow()
+
+    private val _searchResults = MutableStateFlow<List<SearchResultItem>>(emptyList())
+    val searchResults: StateFlow<List<SearchResultItem>> = _searchResults.asStateFlow()
+
+    private val _isSearching = MutableStateFlow(false)
+    val isSearching: StateFlow<Boolean> = _isSearching.asStateFlow()
+
+    private val _ocrIndexStatus = MutableStateFlow(OcrIndexStatus())
+    val ocrIndexStatus: StateFlow<OcrIndexStatus> = _ocrIndexStatus.asStateFlow()
 
     private val _userSettings = MutableStateFlow(userPreferences.loadSettings())
     val userSettings: StateFlow<UserSettings> = _userSettings.asStateFlow()
@@ -111,12 +160,16 @@ class NewspaperViewModel(application: Application) : AndroidViewModel(applicatio
     private var prefetchJob: Job? = null
     private var monthAvailabilityJob: Job? = null
     private var releaseWatcherJob: Job? = null
+    private var searchJob: Job? = null
+    private var ocrIndexJob: Job? = null
     private var isForeground: Boolean = true
     private val activeDownloadJobs = ConcurrentHashMap<String, Job>()
     private val downloadSemaphore = Semaphore(permits = 2)
 
     init {
         initializeArchiveAndLatestEdition()
+        ensureDownloadedEditionsIndexed()
+        checkForGitHubUpdates(silent = true)
     }
 
     private fun initializeArchiveAndLatestEdition() {
@@ -183,6 +236,110 @@ class NewspaperViewModel(application: Application) : AndroidViewModel(applicatio
         }
     }
 
+    fun setGitHubRepo(rawRepo: String) {
+        _userSettings.value = userPreferences.setGitHubRepo(rawRepo)
+        if (_updateCheckState.value !is UpdateCheckState.Checking) {
+            _updateCheckState.value = UpdateCheckState.Idle
+        }
+        if (_apkDownloadState.value !is ApkDownloadState.Downloading) {
+            _apkDownloadState.value = ApkDownloadState.Idle
+        }
+        _showUpdatePromptDialog.value = false
+    }
+
+    fun checkForGitHubUpdates(
+        repoInput: String = _userSettings.value.githubRepo.ifBlank { GitHubUpdateChecker.DEFAULT_GITHUB_REPO },
+        silent: Boolean = false
+    ) {
+        val cleaned = repoInput.trim().ifEmpty { GitHubUpdateChecker.DEFAULT_GITHUB_REPO }
+        val parsed = GitHubUpdateChecker.parseGitHubOwnerRepo(cleaned)
+        if (parsed == null) {
+            if (!silent) {
+                _updateCheckState.value = UpdateCheckState.Error(
+                    "Enter a valid GitHub repository (for example, owner/repo or https://github.com/owner/repo)."
+                )
+            }
+            return
+        }
+        val normalizedSlug = "${parsed.first}/${parsed.second}"
+        _userSettings.value = userPreferences.setGitHubRepo(normalizedSlug)
+        if (!silent) {
+            _updateCheckState.value = UpdateCheckState.Checking
+        }
+        viewModelScope.launch {
+            val result = updateChecker.checkLatestRelease(normalizedSlug)
+            if (silent && result is UpdateCheckState.Error) {
+                return@launch
+            }
+            _updateCheckState.value = result
+            if (result is UpdateCheckState.UpToDate && _apkDownloadState.value !is ApkDownloadState.Downloading) {
+                _apkDownloadState.value = ApkDownloadState.Idle
+                updateChecker.clearDownloadedApks()
+                _showUpdatePromptDialog.value = false
+            }
+            if (silent && result is UpdateCheckState.UpdateAvailable) {
+                val promptKey = "${result.release.ownerRepo}:${result.release.tagName}:${result.release.publishedAtMillis}"
+                if (dismissedUpdatePromptKey != promptKey) {
+                    _showUpdatePromptDialog.value = true
+                }
+            }
+        }
+    }
+
+    fun dismissUpdatePromptDialog() {
+        val current = _updateCheckState.value as? UpdateCheckState.UpdateAvailable
+        if (current != null) {
+            dismissedUpdatePromptKey =
+                "${current.release.ownerRepo}:${current.release.tagName}:${current.release.publishedAtMillis}"
+        }
+        _showUpdatePromptDialog.value = false
+    }
+
+    fun downloadAndInstallUpdate(release: GitHubReleaseInfo) {
+        if (apkDownloadJob?.isActive == true) return
+        val existingReady = _apkDownloadState.value as? ApkDownloadState.ReadyToInstall
+        if (existingReady != null && existingReady.apkFile.exists() && existingReady.release == release) {
+            _installApkEvent.tryEmit(existingReady.apkFile)
+            return
+        }
+
+        _apkDownloadState.value = ApkDownloadState.Downloading(
+            progress = null,
+            downloadedBytes = 0L,
+            totalBytes = release.apkSizeBytes ?: -1L
+        )
+
+        apkDownloadJob = viewModelScope.launch {
+            val result = updateChecker.downloadApk(release) { progressState ->
+                _apkDownloadState.value = progressState
+            }
+            _apkDownloadState.value = result
+            when (result) {
+                is ApkDownloadState.ReadyToInstall -> {
+                    _installApkEvent.tryEmit(result.apkFile)
+                }
+                is ApkDownloadState.Failed -> {
+                    _toastMessage.tryEmit(result.message)
+                }
+                else -> Unit
+            }
+        }
+    }
+
+    fun cancelApkDownload() {
+        apkDownloadJob?.cancel()
+        apkDownloadJob = null
+        _apkDownloadState.value = ApkDownloadState.Idle
+    }
+
+    fun installDownloadedApk(apkFile: File) {
+        if (apkFile.exists()) {
+            _installApkEvent.tryEmit(apkFile)
+        } else {
+            _apkDownloadState.value = ApkDownloadState.Failed("Downloaded update file is no longer available. Please download again.")
+        }
+    }
+
     fun confirmCellularDownloadOverride() {
         val dates = _pendingCellularDownloadDates.value
         val openWhenFinished = pendingCellularOpenWhenFinished
@@ -233,11 +390,19 @@ class NewspaperViewModel(application: Application) : AndroidViewModel(applicatio
         return false
     }
 
+    fun getDefaultDownloadsInitialUri(): Uri = repository.getDefaultDownloadsInitialUri()
+
     fun setCustomDownloadFolder(treeUri: Uri) {
         _userSettings.value = userPreferences.setCustomDownloadFolder(treeUri)
         viewModelScope.launch(Dispatchers.IO) {
-            _cachedEditionDateKeys.value = repository.getAllCachedPdfDateKeys()
+            val keys = repository.getAllCachedPdfDateKeys()
+            _cachedEditionDateKeys.value = keys
             _storageStats.value = repository.getStorageStats()
+            ensureDownloadedEditionsIndexed()
+            if (keys.isNotEmpty()) {
+                val label = if (keys.size == 1) "edition" else "editions"
+                _toastMessage.tryEmit("Found ${keys.size} saved $label in ${_userSettings.value.downloadFolderDisplayName}")
+            }
         }
         _toastMessage.tryEmit("Download folder set to ${_userSettings.value.downloadFolderDisplayName}")
     }
@@ -247,6 +412,7 @@ class NewspaperViewModel(application: Application) : AndroidViewModel(applicatio
         viewModelScope.launch(Dispatchers.IO) {
             _cachedEditionDateKeys.value = repository.getAllCachedPdfDateKeys()
             _storageStats.value = repository.getStorageStats()
+            ensureDownloadedEditionsIndexed()
         }
         _toastMessage.tryEmit("Download folder reset to ${UserSettings.DEFAULT_DOWNLOAD_FOLDER_LABEL}")
     }
@@ -255,6 +421,183 @@ class NewspaperViewModel(application: Application) : AndroidViewModel(applicatio
         viewModelScope.launch(Dispatchers.IO) {
             _cachedEditionDateKeys.value = repository.getAllCachedPdfDateKeys()
             _storageStats.value = repository.getStorageStats()
+        }
+    }
+
+    fun openSearch() {
+        _isSearchOpen.value = true
+        ensureDownloadedEditionsIndexed()
+    }
+
+    fun closeSearch() {
+        searchJob?.cancel()
+        _isSearchOpen.value = false
+        _searchQuery.value = ""
+        _searchResults.value = emptyList()
+        _isSearching.value = false
+    }
+
+    fun updateSearchQuery(query: String) {
+        _searchQuery.value = query
+        searchJob?.cancel()
+        val trimmed = query.trim()
+        if (trimmed.isEmpty()) {
+            _searchResults.value = emptyList()
+            _isSearching.value = false
+            return
+        }
+        _isSearching.value = true
+        searchJob = viewModelScope.launch {
+            delay(140L)
+            val results = withContext(Dispatchers.IO) {
+                ocrDatabase.search(trimmed)
+            }
+            if (_searchQuery.value.trim() == trimmed) {
+                _searchResults.value = results
+                _isSearching.value = false
+            }
+        }
+    }
+
+    /**
+     * Opens a downloaded edition straight into full-paper reading mode on the matched page.
+     */
+    fun openEditionAtPage(date: EditionDate, page: Int) {
+        closeSearch()
+        loadJob?.cancel()
+        _currentDate.value = date
+        viewModelScope.launch {
+            val cachedPdf = repository.getOrRestoreSavedPdf(date)
+            if (cachedPdf == null || !cachedPdf.exists()) {
+                _toastMessage.tryEmit("Could not open ${date.formatCompactDisplay()} offline copy")
+                loadEdition(date)
+                return@launch
+            }
+            val pageCount = withContext(Dispatchers.IO) {
+                repository.readPdfPageCount(cachedPdf)
+            }.coerceAtLeast(1)
+            val targetPage = page.coerceIn(1, pageCount)
+            val earliest = _earliestAvailableDate.value
+            val latest = _latestAvailableDate.value
+            val unavailable = _unavailableDateKeys.value
+            val prevDate = EditionDate.stepSkippingUnavailable(date, -1, earliest, latest, unavailable)
+            val nextDate = EditionDate.stepSkippingUnavailable(date, 1, earliest, latest, unavailable)
+            val info = EditionInfo(
+                date = date,
+                isAvailable = true,
+                pageCount = pageCount,
+                pdfSize = cachedPdf.length(),
+                frontPageUrl = date.toPageImageUrl(1),
+                hasPdf = true
+            )
+            _currentDate.value = date
+            _currentPage.value = targetPage
+            _uiState.value = EditionUiState.Success(
+                edition = info,
+                cachedPdfFile = cachedPdf,
+                prevCachedPdfFile = prevDate?.let { repository.getCachedPdf(it) },
+                nextCachedPdfFile = nextDate?.let { repository.getCachedPdf(it) }
+            )
+            _isViewingPaper.value = true
+            if (_userSettings.value.rememberLastPagePerEdition) {
+                userPreferences.savePageForEdition(date.dateKey, targetPage)
+            }
+            scheduleAdjacentPrefetch(date)
+        }
+    }
+
+    /**
+     * Quietly indexes all downloaded PDF editions that aren't yet in the local OCR search database.
+     * Runs one edition at a time on Dispatchers.IO so reading and scrolling stay silky smooth.
+     */
+    fun ensureDownloadedEditionsIndexed() {
+        if (ocrIndexJob?.isActive == true) return
+        ocrIndexJob = viewModelScope.launch(Dispatchers.IO) {
+            ocrIndexMutex.withLock {
+                val downloadedKeys = repository.getAllCachedPdfDateKeys()
+                _cachedEditionDateKeys.value = downloadedKeys
+                ocrDatabase.removeEditionsNotIn(downloadedKeys)
+
+                val totalDownloaded = downloadedKeys.size
+                if (totalDownloaded == 0) {
+                    _ocrIndexStatus.value = OcrIndexStatus(
+                        isIndexing = false,
+                        indexedEditionCount = 0,
+                        totalDownloadedEditionCount = 0
+                    )
+                    return@withLock
+                }
+
+                val alreadyIndexed = ocrDatabase.getIndexedEditionDateKeys()
+                val pendingDates = downloadedKeys
+                    .filterNot { alreadyIndexed.contains(it) }
+                    .mapNotNull { EditionDate.fromDateKey(it) }
+                    .sortedDescending()
+
+                var indexedCount = downloadedKeys.count { alreadyIndexed.contains(it) }
+                if (pendingDates.isEmpty()) {
+                    _ocrIndexStatus.value = OcrIndexStatus(
+                        isIndexing = false,
+                        indexedEditionCount = indexedCount,
+                        totalDownloadedEditionCount = totalDownloaded
+                    )
+                    return@withLock
+                }
+
+                for (date in pendingDates) {
+                    val pdfFile = repository.getOrRestoreSavedPdf(date)
+                    if (pdfFile == null || !pdfFile.exists()) {
+                        continue
+                    }
+                    if (ocrDatabase.isEditionIndexed(date.dateKey, pdfFile.length())) {
+                        indexedCount += 1
+                        continue
+                    }
+
+                    _ocrIndexStatus.value = OcrIndexStatus(
+                        isIndexing = true,
+                        currentDate = date,
+                        currentPage = 1,
+                        totalPagesInEdition = repository.readPdfPageCount(pdfFile).coerceAtLeast(1),
+                        indexedEditionCount = indexedCount,
+                        totalDownloadedEditionCount = totalDownloaded
+                    )
+
+                    val succeeded = try {
+                        ocrIndexer.indexEditionPdf(date, pdfFile) { page, total ->
+                            _ocrIndexStatus.value = OcrIndexStatus(
+                                isIndexing = true,
+                                currentDate = date,
+                                currentPage = page,
+                                totalPagesInEdition = total,
+                                indexedEditionCount = indexedCount,
+                                totalDownloadedEditionCount = totalDownloaded
+                            )
+                        }
+                    } catch (ce: CancellationException) {
+                        throw ce
+                    } catch (_: Exception) {
+                        false
+                    }
+
+                    if (succeeded) {
+                        indexedCount += 1
+                        val activeQuery = _searchQuery.value.trim()
+                        if (activeQuery.isNotEmpty()) {
+                            val updatedResults = ocrDatabase.search(activeQuery)
+                            if (_searchQuery.value.trim() == activeQuery) {
+                                _searchResults.value = updatedResults
+                            }
+                        }
+                    }
+                }
+
+                _ocrIndexStatus.value = OcrIndexStatus(
+                    isIndexing = false,
+                    indexedEditionCount = indexedCount.coerceAtMost(totalDownloaded),
+                    totalDownloadedEditionCount = totalDownloaded
+                )
+            }
         }
     }
 
@@ -730,6 +1073,7 @@ class NewspaperViewModel(application: Application) : AndroidViewModel(applicatio
                 _downloadProgressByDate.update { it - key }
                 _cachedEditionDateKeys.update { it + key }
                 _storageStats.value = repository.getStorageStats()
+                ensureDownloadedEditionsIndexed()
 
                 val earliest = _earliestAvailableDate.value
                 val latest = _latestAvailableDate.value
