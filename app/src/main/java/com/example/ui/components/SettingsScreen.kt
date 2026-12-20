@@ -92,6 +92,9 @@ import androidx.compose.ui.unit.sp
 import com.example.BuildConfig
 import com.example.data.prefs.AppThemeMode
 import com.example.data.prefs.UserSettings
+import com.example.data.search.OcrModelState
+import com.example.data.storage.EmbeddedTextVerdict
+import com.example.data.storage.PdfEmbeddedTextReport
 import com.example.data.storage.StorageStats
 import com.example.data.update.ApkDownloadState
 import com.example.data.update.GitHubReleaseInfo
@@ -116,12 +119,17 @@ fun SettingsScreen(
     storageStats: StorageStats,
     updateCheckState: UpdateCheckState = UpdateCheckState.Idle,
     apkDownloadState: ApkDownloadState = ApkDownloadState.Idle,
+    ocrModelState: OcrModelState = OcrModelState.NotInstalled,
+    isCheckingEmbeddedText: Boolean = false,
+    embeddedTextReport: PdfEmbeddedTextReport? = null,
     onSelectThemeMode: (AppThemeMode) -> Unit,
     onToggleWifiOnlyDownloads: (Boolean) -> Unit,
     onToggleRememberLastPage: (Boolean) -> Unit,
     onPickDownloadFolder: () -> Unit,
     onResetDownloadFolder: () -> Unit,
     onClearTemporaryCache: () -> Unit,
+    onDownloadOcrModel: () -> Unit = {},
+    onCheckEmbeddedText: () -> Unit = {},
     onGitHubRepoChange: (String) -> Unit = {},
     onCheckForUpdates: (String) -> Unit = {},
     onDownloadAndInstallUpdate: (GitHubReleaseInfo) -> Unit = {},
@@ -466,7 +474,19 @@ fun SettingsScreen(
                     }
                 }
 
-                // 4. UPDATES (GitHub Releases)
+                // 4. OFFLINE SEARCH (OCR)
+                SettingsSectionBlock(title = "OFFLINE SEARCH (OCR)") {
+                    OcrModelSettingsCardContent(
+                        ocrModelState = ocrModelState,
+                        isCheckingEmbeddedText = isCheckingEmbeddedText,
+                        embeddedTextReport = embeddedTextReport,
+                        accentColor = accentColor,
+                        onDownloadOcrModel = onDownloadOcrModel,
+                        onCheckEmbeddedText = onCheckEmbeddedText
+                    )
+                }
+
+                // 5. UPDATES (GitHub Releases)
                 SettingsSectionBlock(title = "UPDATES") {
                     GitHubUpdatesCardContent(
                         savedRepo = settings.githubRepo,
@@ -1033,6 +1053,318 @@ private fun GitHubUpdatesCardContent(
                         lineHeight = 17.sp,
                         color = MaterialTheme.colorScheme.onSurface,
                         modifier = Modifier.weight(1f)
+                    )
+                }
+            }
+        }
+    }
+}
+
+@Composable
+private fun OcrModelSettingsCardContent(
+    ocrModelState: OcrModelState,
+    isCheckingEmbeddedText: Boolean,
+    embeddedTextReport: PdfEmbeddedTextReport?,
+    accentColor: Color,
+    onDownloadOcrModel: () -> Unit,
+    onCheckEmbeddedText: () -> Unit
+) {
+    val buttonBorderColor = MaterialTheme.colorScheme.onPrimaryContainer
+    Column(
+        modifier = Modifier
+            .fillMaxWidth()
+            .padding(16.dp),
+        verticalArrangement = Arrangement.spacedBy(12.dp)
+    ) {
+        Row(
+            modifier = Modifier.fillMaxWidth(),
+            verticalAlignment = Alignment.CenterVertically,
+            horizontalArrangement = Arrangement.spacedBy(12.dp)
+        ) {
+            Icon(
+                imageVector = Icons.Outlined.Download,
+                contentDescription = null,
+                tint = accentColor,
+                modifier = Modifier.size(20.dp)
+            )
+            Column(modifier = Modifier.weight(1f)) {
+                Text(
+                    text = "On-demand OCR model",
+                    fontFamily = PlusJakartaFontFamily,
+                    fontWeight = FontWeight.SemiBold,
+                    fontSize = 14.5.sp,
+                    color = MaterialTheme.colorScheme.onSurface
+                )
+                Text(
+                    text = "Download text recognition only if you want to search inside downloaded PDF editions. Keeps the app installer much smaller.",
+                    fontFamily = PlusJakartaFontFamily,
+                    fontSize = 12.5.sp,
+                    lineHeight = 17.sp,
+                    color = MaterialTheme.colorScheme.onSurfaceVariant
+                )
+            }
+        }
+
+        when (ocrModelState) {
+            OcrModelState.Checking -> {
+                Row(
+                    verticalAlignment = Alignment.CenterVertically,
+                    horizontalArrangement = Arrangement.spacedBy(10.dp),
+                    modifier = Modifier.padding(vertical = 2.dp)
+                ) {
+                    CircularProgressIndicator(
+                        color = accentColor,
+                        strokeWidth = 2.dp,
+                        modifier = Modifier.size(16.dp)
+                    )
+                    Text(
+                        text = "Checking availability…",
+                        fontFamily = PlusJakartaFontFamily,
+                        fontSize = 12.5.sp,
+                        color = MaterialTheme.colorScheme.onSurfaceVariant
+                    )
+                }
+            }
+
+            OcrModelState.NotInstalled -> {
+                Button(
+                    onClick = onDownloadOcrModel,
+                    shape = RoundedCornerShape(12.dp),
+                    border = BorderStroke(1.25.dp, buttonBorderColor),
+                    modifier = Modifier
+                        .fillMaxWidth()
+                        .height(48.dp)
+                        .testTag("settings_download_ocr_btn")
+                ) {
+                    Icon(
+                        imageVector = Icons.Outlined.Download,
+                        contentDescription = null,
+                        modifier = Modifier.size(18.dp)
+                    )
+                    Spacer(modifier = Modifier.width(8.dp))
+                    Text(
+                        text = "Download OCR Model",
+                        fontFamily = PlusJakartaFontFamily,
+                        fontWeight = FontWeight.SemiBold,
+                        fontSize = 13.5.sp
+                    )
+                }
+            }
+
+            is OcrModelState.Downloading -> {
+                Column(
+                    modifier = Modifier.fillMaxWidth(),
+                    verticalArrangement = Arrangement.spacedBy(6.dp)
+                ) {
+                    val progress = ocrModelState.progress
+                    if (progress != null) {
+                        LinearProgressIndicator(
+                            progress = { progress },
+                            color = MaterialTheme.colorScheme.primary,
+                            trackColor = MaterialTheme.colorScheme.outline.copy(alpha = 0.25f),
+                            modifier = Modifier
+                                .fillMaxWidth()
+                                .height(6.dp)
+                                .clip(RoundedCornerShape(3.dp))
+                        )
+                    } else {
+                        LinearProgressIndicator(
+                            color = MaterialTheme.colorScheme.primary,
+                            trackColor = MaterialTheme.colorScheme.outline.copy(alpha = 0.25f),
+                            modifier = Modifier
+                                .fillMaxWidth()
+                                .height(6.dp)
+                                .clip(RoundedCornerShape(3.dp))
+                        )
+                    }
+                    val pct = ocrModelState.progress?.let { " (${(it * 100).toInt()}%)" }.orEmpty()
+                    Text(
+                        text = "Downloading via Google Play Services…$pct",
+                        fontFamily = PlusJakartaFontFamily,
+                        fontSize = 12.sp,
+                        color = MaterialTheme.colorScheme.onSurfaceVariant
+                    )
+                }
+            }
+
+            OcrModelState.Installed -> {
+                Row(
+                    modifier = Modifier
+                        .fillMaxWidth()
+                        .clip(RoundedCornerShape(12.dp))
+                        .background(MaterialTheme.colorScheme.surfaceVariant)
+                        .padding(horizontal = 12.dp, vertical = 10.dp)
+                        .testTag("settings_ocr_installed_row"),
+                    verticalAlignment = Alignment.CenterVertically,
+                    horizontalArrangement = Arrangement.spacedBy(8.dp)
+                ) {
+                    Icon(
+                        imageVector = Icons.Outlined.CheckCircle,
+                        contentDescription = null,
+                        tint = StarGreen,
+                        modifier = Modifier.size(18.dp)
+                    )
+                    Text(
+                        text = "Installed · Ready for offline scanning & indexing",
+                        fontFamily = PlusJakartaFontFamily,
+                        fontSize = 12.5.sp,
+                        lineHeight = 17.sp,
+                        color = MaterialTheme.colorScheme.onSurface,
+                        modifier = Modifier.weight(1f)
+                    )
+                }
+            }
+
+            is OcrModelState.Failed -> {
+                Row(
+                    modifier = Modifier
+                        .fillMaxWidth()
+                        .clip(RoundedCornerShape(12.dp))
+                        .background(MaterialTheme.colorScheme.errorContainer.copy(alpha = 0.55f))
+                        .padding(horizontal = 12.dp, vertical = 10.dp),
+                    verticalAlignment = Alignment.CenterVertically,
+                    horizontalArrangement = Arrangement.spacedBy(8.dp)
+                ) {
+                    Icon(
+                        imageVector = Icons.Outlined.ErrorOutline,
+                        contentDescription = null,
+                        tint = MaterialTheme.colorScheme.error,
+                        modifier = Modifier.size(18.dp)
+                    )
+                    Text(
+                        text = ocrModelState.message,
+                        fontFamily = PlusJakartaFontFamily,
+                        fontSize = 12.5.sp,
+                        lineHeight = 17.sp,
+                        color = MaterialTheme.colorScheme.onSurface,
+                        modifier = Modifier.weight(1f)
+                    )
+                }
+                OutlinedButton(
+                    onClick = onDownloadOcrModel,
+                    shape = RoundedCornerShape(12.dp),
+                    border = BorderStroke(1.25.dp, buttonBorderColor),
+                    colors = ButtonDefaults.outlinedButtonColors(contentColor = accentColor),
+                    modifier = Modifier
+                        .fillMaxWidth()
+                        .height(48.dp)
+                        .testTag("settings_retry_ocr_btn")
+                ) {
+                    Icon(
+                        imageVector = Icons.Outlined.Download,
+                        contentDescription = null,
+                        modifier = Modifier.size(18.dp)
+                    )
+                    Spacer(modifier = Modifier.width(8.dp))
+                    Text(
+                        text = "Retry OCR Download",
+                        fontFamily = PlusJakartaFontFamily,
+                        fontWeight = FontWeight.SemiBold,
+                        fontSize = 13.5.sp
+                    )
+                }
+            }
+
+            is OcrModelState.Unavailable -> {
+                Row(
+                    modifier = Modifier
+                        .fillMaxWidth()
+                        .clip(RoundedCornerShape(12.dp))
+                        .background(MaterialTheme.colorScheme.surfaceVariant)
+                        .padding(horizontal = 12.dp, vertical = 10.dp),
+                    verticalAlignment = Alignment.CenterVertically,
+                    horizontalArrangement = Arrangement.spacedBy(8.dp)
+                ) {
+                    Icon(
+                        imageVector = Icons.Outlined.ErrorOutline,
+                        contentDescription = null,
+                        tint = MaterialTheme.colorScheme.onSurfaceVariant,
+                        modifier = Modifier.size(18.dp)
+                    )
+                    Text(
+                        text = ocrModelState.message,
+                        fontFamily = PlusJakartaFontFamily,
+                        fontSize = 12.5.sp,
+                        lineHeight = 17.sp,
+                        color = MaterialTheme.colorScheme.onSurfaceVariant,
+                        modifier = Modifier.weight(1f)
+                    )
+                }
+            }
+        }
+
+        HorizontalDivider(
+            thickness = 0.75.dp,
+            color = MaterialTheme.colorScheme.outline.copy(alpha = 0.45f)
+        )
+
+        OutlinedButton(
+            onClick = onCheckEmbeddedText,
+            enabled = !isCheckingEmbeddedText,
+            shape = RoundedCornerShape(12.dp),
+            border = BorderStroke(1.25.dp, buttonBorderColor),
+            colors = ButtonDefaults.outlinedButtonColors(contentColor = accentColor),
+            modifier = Modifier
+                .fillMaxWidth()
+                .height(48.dp)
+                .testTag("settings_check_embedded_text_btn")
+        ) {
+            if (isCheckingEmbeddedText) {
+                CircularProgressIndicator(
+                    color = accentColor,
+                    strokeWidth = 2.dp,
+                    modifier = Modifier.size(16.dp)
+                )
+                Spacer(modifier = Modifier.width(8.dp))
+                Text(
+                    text = "Inspecting PDFs…",
+                    fontFamily = PlusJakartaFontFamily,
+                    fontWeight = FontWeight.SemiBold,
+                    fontSize = 13.sp
+                )
+            } else {
+                Text(
+                    text = "Test PDFs for Embedded Text",
+                    fontFamily = PlusJakartaFontFamily,
+                    fontWeight = FontWeight.SemiBold,
+                    fontSize = 13.sp
+                )
+            }
+        }
+
+        if (embeddedTextReport != null) {
+            val isPositive = embeddedTextReport.verdict == EmbeddedTextVerdict.EMBEDDED_TEXT ||
+                embeddedTextReport.verdict == EmbeddedTextVerdict.MIXED
+            Column(
+                modifier = Modifier
+                    .fillMaxWidth()
+                    .clip(RoundedCornerShape(12.dp))
+                    .background(MaterialTheme.colorScheme.surfaceVariant)
+                    .padding(horizontal = 12.dp, vertical = 10.dp)
+                    .testTag("settings_embedded_text_report"),
+                verticalArrangement = Arrangement.spacedBy(4.dp)
+            ) {
+                Text(
+                    text = embeddedTextReport.summary,
+                    fontFamily = PlusJakartaFontFamily,
+                    fontWeight = FontWeight.Bold,
+                    fontSize = 12.5.sp,
+                    color = if (isPositive) StarGreen else MaterialTheme.colorScheme.onSurface
+                )
+                Text(
+                    text = embeddedTextReport.details,
+                    fontFamily = PlusJakartaFontFamily,
+                    fontSize = 12.sp,
+                    lineHeight = 17.sp,
+                    color = MaterialTheme.colorScheme.onSurfaceVariant
+                )
+                if (!embeddedTextReport.sampleSnippet.isNullOrBlank()) {
+                    Text(
+                        text = "Sample: \"${embeddedTextReport.sampleSnippet}\"",
+                        fontFamily = PlusJakartaFontFamily,
+                        fontSize = 11.5.sp,
+                        lineHeight = 16.sp,
+                        color = MaterialTheme.colorScheme.onSurface
                     )
                 }
             }

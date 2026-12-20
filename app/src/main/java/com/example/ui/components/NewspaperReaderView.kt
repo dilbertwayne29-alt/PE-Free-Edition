@@ -6,6 +6,7 @@ import androidx.compose.animation.core.animate
 import androidx.compose.animation.core.spring
 import androidx.compose.animation.fadeIn
 import androidx.compose.animation.fadeOut
+import androidx.compose.foundation.Canvas
 import androidx.compose.foundation.Image
 import androidx.compose.foundation.background
 import androidx.compose.foundation.gestures.awaitEachGesture
@@ -19,6 +20,7 @@ import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.BoxWithConstraints
 import androidx.compose.foundation.layout.Column
+import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.Spacer
 import androidx.compose.foundation.layout.fillMaxHeight
 import androidx.compose.foundation.layout.fillMaxSize
@@ -29,7 +31,9 @@ import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.width
 import androidx.compose.foundation.layout.wrapContentSize
 import androidx.compose.foundation.shape.CircleShape
+import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material.icons.Icons
+import androidx.compose.material.icons.filled.Close
 import androidx.compose.material.icons.filled.ZoomOutMap
 import androidx.compose.material3.CircularProgressIndicator
 import androidx.compose.material3.Icon
@@ -48,11 +52,14 @@ import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clipToBounds
+import androidx.compose.ui.geometry.CornerRadius
 import androidx.compose.ui.geometry.Offset
+import androidx.compose.ui.geometry.Size
 import androidx.compose.ui.geometry.isSpecified
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.TransformOrigin
 import androidx.compose.ui.graphics.asImageBitmap
+import androidx.compose.ui.graphics.drawscope.Stroke
 import androidx.compose.ui.graphics.graphicsLayer
 import androidx.compose.ui.input.pointer.pointerInput
 import androidx.compose.ui.input.pointer.positionChanged
@@ -65,6 +72,7 @@ import androidx.compose.ui.semantics.contentDescription
 import androidx.compose.ui.semantics.onClick
 import androidx.compose.ui.semantics.semantics
 import androidx.compose.ui.text.font.FontWeight
+import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
 import coil.compose.AsyncImagePainter
@@ -76,6 +84,7 @@ import coil.size.Scale
 import com.example.data.model.EditionDate
 import com.example.data.model.EditionInfo
 import com.example.data.repository.NewspaperRepository
+import com.example.data.search.NormalizedHighlightRect
 import com.example.ui.theme.NewsprintWhite
 import kotlinx.coroutines.Job
 import kotlinx.coroutines.launch
@@ -102,6 +111,9 @@ fun NewspaperReaderView(
     canGoPrevDay: Boolean,
     canGoNextDay: Boolean,
     downloadProgress: Float?,
+    highlightRects: List<NormalizedHighlightRect> = emptyList(),
+    highlightQuery: String? = null,
+    onClearHighlights: () -> Unit = {},
     onOpenPaper: () -> Unit,
     onPrevDay: () -> Unit,
     onNextDay: () -> Unit,
@@ -391,6 +403,15 @@ fun NewspaperReaderView(
 
             LaunchedEffect(baseWidthPx, baseHeightPx, containerW, containerH) {
                 offset = clampOffset(offset.x, offset.y, scale)
+            }
+
+            // Gently scroll down to the first search match when opening a highlighted page
+            LaunchedEffect(edition.date, displayedPage, highlightRects, baseHeightPx, containerH) {
+                val first = highlightRects.firstOrNull() ?: return@LaunchedEffect
+                if (scale <= 1.05f && baseHeightPx > containerH) {
+                    val targetY = -(first.top * baseHeightPx) + containerH * 0.28f
+                    offset = clampOffset(offset.x, targetY, scale)
+                }
             }
 
             Box(
@@ -780,16 +801,59 @@ fun NewspaperReaderView(
                     contentAlignment = Alignment.TopCenter
                 ) {
                     if (pageBitmap != null) {
-                        Image(
-                            bitmap = pageBitmap!!.asImageBitmap(),
-                            contentDescription = "Page $displayedPage (High-Def PDF)",
-                            contentScale = ContentScale.FillBounds,
+                        Box(
                             modifier = Modifier
                                 .wrapContentSize(align = Alignment.TopCenter, unbounded = true)
                                 .size(width = baseWidthDp, height = baseHeightDp)
-                                .background(NewsprintWhite)
-                                .testTag("hd_page_image")
-                        )
+                        ) {
+                            Image(
+                                bitmap = pageBitmap!!.asImageBitmap(),
+                                contentDescription = "Page $displayedPage (High-Def PDF)",
+                                contentScale = ContentScale.FillBounds,
+                                modifier = Modifier
+                                    .fillMaxSize()
+                                    .background(NewsprintWhite)
+                                    .testTag("hd_page_image")
+                            )
+
+                            if (highlightRects.isNotEmpty()) {
+                                Canvas(
+                                    modifier = Modifier
+                                        .fillMaxSize()
+                                        .testTag("page_search_highlights_canvas")
+                                ) {
+                                    val padX = size.width * 0.0035f
+                                    val padY = size.height * 0.002f
+                                    val fill = Color(0xFFFFD54F).copy(alpha = 0.42f)
+                                    val border = Color(0xFFF59E0B).copy(alpha = 0.78f)
+                                    val strokeWidth = 1.5.dp.toPx()
+                                    val radius = CornerRadius(3.dp.toPx(), 3.dp.toPx())
+
+                                    for (rect in highlightRects) {
+                                        val left = (rect.left * size.width - padX).coerceAtLeast(0f)
+                                        val top = (rect.top * size.height - padY).coerceAtLeast(0f)
+                                        val right = (rect.right * size.width + padX).coerceAtMost(size.width)
+                                        val bottom = (rect.bottom * size.height + padY).coerceAtMost(size.height)
+                                        if (right > left && bottom > top) {
+                                            val boxSize = Size(right - left, bottom - top)
+                                            drawRoundRect(
+                                                color = fill,
+                                                topLeft = Offset(left, top),
+                                                size = boxSize,
+                                                cornerRadius = radius
+                                            )
+                                            drawRoundRect(
+                                                color = border,
+                                                topLeft = Offset(left, top),
+                                                size = boxSize,
+                                                cornerRadius = radius,
+                                                style = Stroke(width = strokeWidth)
+                                            )
+                                        }
+                                    }
+                                }
+                            }
+                        }
                     } else if (cachedPdfFile == null || displayedPage == 1) {
                         Image(
                             painter = previewPainter,
@@ -878,6 +942,47 @@ fun NewspaperReaderView(
                         }
                         .testTag("page_nav_next_btn")
                 )
+            }
+
+            // Dismissible search highlight pill when arriving from Search
+            androidx.compose.animation.AnimatedVisibility(
+                visible = !highlightQuery.isNullOrBlank() && highlightRects.isNotEmpty(),
+                enter = fadeIn(),
+                exit = fadeOut(),
+                modifier = Modifier
+                    .align(Alignment.TopCenter)
+                    .padding(top = 12.dp, start = 16.dp, end = 16.dp)
+            ) {
+                Surface(
+                    onClick = onClearHighlights,
+                    color = MaterialTheme.colorScheme.inverseSurface.copy(alpha = 0.9f),
+                    contentColor = MaterialTheme.colorScheme.inverseOnSurface,
+                    shape = RoundedCornerShape(24.dp),
+                    shadowElevation = 3.dp,
+                    modifier = Modifier
+                        .height(48.dp)
+                        .testTag("clear_search_highlights_pill")
+                ) {
+                    Row(
+                        verticalAlignment = Alignment.CenterVertically,
+                        horizontalArrangement = Arrangement.spacedBy(8.dp),
+                        modifier = Modifier.padding(horizontal = 16.dp)
+                    ) {
+                        val matchWord = if (highlightRects.size == 1) "highlight" else "highlights"
+                        Text(
+                            text = "${highlightRects.size} $matchWord · \"${highlightQuery.orEmpty()}\"",
+                            fontSize = 12.5.sp,
+                            fontWeight = FontWeight.Medium,
+                            maxLines = 1,
+                            overflow = TextOverflow.Ellipsis
+                        )
+                        Icon(
+                            imageVector = Icons.Default.Close,
+                            contentDescription = "Clear search highlights",
+                            modifier = Modifier.size(16.dp)
+                        )
+                    }
+                }
             }
 
             // Floating Reset Zoom Pill when zoomed in or pinched out

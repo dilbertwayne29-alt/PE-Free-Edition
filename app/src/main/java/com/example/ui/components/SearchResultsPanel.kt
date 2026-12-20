@@ -28,8 +28,10 @@ import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.outlined.Description
 import androidx.compose.material.icons.outlined.Download
+import androidx.compose.material.icons.outlined.ErrorOutline
 import androidx.compose.material.icons.outlined.Search
 import androidx.compose.material.icons.outlined.SearchOff
+import androidx.compose.material3.Button
 import androidx.compose.material3.CircularProgressIndicator
 import androidx.compose.material3.Icon
 import androidx.compose.material3.LinearProgressIndicator
@@ -51,6 +53,7 @@ import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
 import com.example.data.model.EditionDate
 import com.example.data.search.OcrIndexStatus
+import com.example.data.search.OcrModelState
 import com.example.data.search.SearchResultItem
 import com.example.ui.theme.LocalIsDarkTheme
 import com.example.ui.theme.NewsprintCream
@@ -63,7 +66,9 @@ fun SearchResultsPanel(
     results: List<SearchResultItem>,
     isSearching: Boolean,
     indexStatus: OcrIndexStatus,
+    ocrModelState: OcrModelState = OcrModelState.Installed,
     downloadedEditionCount: Int,
+    onDownloadOcrModel: () -> Unit = {},
     onResultClick: (date: EditionDate, pageNumber: Int) -> Unit,
     modifier: Modifier = Modifier
 ) {
@@ -148,6 +153,14 @@ fun SearchResultsPanel(
             }
 
             when {
+                ocrModelState !is OcrModelState.Installed && results.isEmpty() -> {
+                    OcrModelActionState(
+                        ocrModelState = ocrModelState,
+                        accentColor = accentColor,
+                        onDownloadOcrModel = onDownloadOcrModel
+                    )
+                }
+
                 downloadedEditionCount == 0 && !indexStatus.isIndexing -> {
                     SearchEmptyState(
                         icon = Icons.Outlined.Download,
@@ -383,6 +396,219 @@ private fun SearchEmptyState(
                 color = MaterialTheme.colorScheme.onSurfaceVariant,
                 textAlign = TextAlign.Center
             )
+        }
+    }
+}
+
+@Composable
+private fun OcrModelActionState(
+    ocrModelState: OcrModelState,
+    accentColor: Color,
+    onDownloadOcrModel: () -> Unit
+) {
+    Box(
+        modifier = Modifier
+            .fillMaxSize()
+            .padding(horizontal = 28.dp),
+        contentAlignment = Alignment.Center
+    ) {
+        Column(
+            horizontalAlignment = Alignment.CenterHorizontally,
+            modifier = Modifier.fillMaxWidth()
+        ) {
+            when (ocrModelState) {
+                OcrModelState.Checking -> {
+                    CircularProgressIndicator(
+                        color = MaterialTheme.colorScheme.primary,
+                        modifier = Modifier.size(32.dp)
+                    )
+                    Spacer(modifier = Modifier.height(14.dp))
+                    Text(
+                        text = "Checking OCR availability…",
+                        fontFamily = PlusJakartaFontFamily,
+                        fontSize = 13.5.sp,
+                        color = MaterialTheme.colorScheme.onSurfaceVariant,
+                        textAlign = TextAlign.Center
+                    )
+                }
+
+                OcrModelState.NotInstalled -> {
+                    Icon(
+                        imageVector = Icons.Outlined.Download,
+                        contentDescription = null,
+                        tint = accentColor.copy(alpha = 0.9f),
+                        modifier = Modifier.size(40.dp)
+                    )
+                    Spacer(modifier = Modifier.height(12.dp))
+                    Text(
+                        text = "Optional offline OCR search",
+                        fontFamily = PlayfairFontFamily,
+                        fontWeight = FontWeight.Bold,
+                        fontSize = 19.sp,
+                        color = MaterialTheme.colorScheme.onSurface,
+                        textAlign = TextAlign.Center
+                    )
+                    Spacer(modifier = Modifier.height(6.dp))
+                    Text(
+                        text = "Download the text-recognition model once via Google Play Services to scan & index downloaded papers offline. Leaving it optional keeps the app download small.",
+                        fontFamily = PlusJakartaFontFamily,
+                        fontSize = 13.sp,
+                        lineHeight = 19.sp,
+                        color = MaterialTheme.colorScheme.onSurfaceVariant,
+                        textAlign = TextAlign.Center
+                    )
+                    Spacer(modifier = Modifier.height(18.dp))
+                    Button(
+                        onClick = onDownloadOcrModel,
+                        shape = RoundedCornerShape(12.dp),
+                        border = BorderStroke(1.25.dp, MaterialTheme.colorScheme.onPrimaryContainer),
+                        modifier = Modifier
+                            .height(48.dp)
+                            .testTag("search_download_ocr_btn")
+                    ) {
+                        Icon(
+                            imageVector = Icons.Outlined.Download,
+                            contentDescription = null,
+                            modifier = Modifier.size(18.dp)
+                        )
+                        Spacer(modifier = Modifier.width(8.dp))
+                        Text(
+                            text = "Download OCR Model",
+                            fontFamily = PlusJakartaFontFamily,
+                            fontWeight = FontWeight.SemiBold,
+                            fontSize = 13.5.sp
+                        )
+                    }
+                }
+
+                is OcrModelState.Downloading -> {
+                    Icon(
+                        imageVector = Icons.Outlined.Download,
+                        contentDescription = null,
+                        tint = accentColor.copy(alpha = 0.9f),
+                        modifier = Modifier.size(40.dp)
+                    )
+                    Spacer(modifier = Modifier.height(12.dp))
+                    val pctText = ocrModelState.progress?.let { " (${(it * 100).toInt()}%)" }.orEmpty()
+                    Text(
+                        text = "Downloading OCR model…$pctText",
+                        fontFamily = PlayfairFontFamily,
+                        fontWeight = FontWeight.Bold,
+                        fontSize = 18.sp,
+                        color = MaterialTheme.colorScheme.onSurface,
+                        textAlign = TextAlign.Center
+                    )
+                    Spacer(modifier = Modifier.height(12.dp))
+                    val progress = ocrModelState.progress
+                    if (progress != null) {
+                        LinearProgressIndicator(
+                            progress = { progress },
+                            color = MaterialTheme.colorScheme.primary,
+                            trackColor = MaterialTheme.colorScheme.outline.copy(alpha = 0.35f),
+                            modifier = Modifier
+                                .fillMaxWidth(0.82f)
+                                .height(6.dp)
+                                .clip(RoundedCornerShape(3.dp))
+                        )
+                    } else {
+                        LinearProgressIndicator(
+                            color = MaterialTheme.colorScheme.primary,
+                            trackColor = MaterialTheme.colorScheme.outline.copy(alpha = 0.35f),
+                            modifier = Modifier
+                                .fillMaxWidth(0.82f)
+                                .height(6.dp)
+                                .clip(RoundedCornerShape(3.dp))
+                        )
+                    }
+                    Spacer(modifier = Modifier.height(10.dp))
+                    Text(
+                        text = "You can close search or keep reading while Google Play Services finishes installing the model.",
+                        fontFamily = PlusJakartaFontFamily,
+                        fontSize = 13.sp,
+                        lineHeight = 19.sp,
+                        color = MaterialTheme.colorScheme.onSurfaceVariant,
+                        textAlign = TextAlign.Center
+                    )
+                }
+
+                is OcrModelState.Failed -> {
+                    Icon(
+                        imageVector = Icons.Outlined.ErrorOutline,
+                        contentDescription = null,
+                        tint = MaterialTheme.colorScheme.error,
+                        modifier = Modifier.size(40.dp)
+                    )
+                    Spacer(modifier = Modifier.height(12.dp))
+                    Text(
+                        text = "OCR download failed",
+                        fontFamily = PlayfairFontFamily,
+                        fontWeight = FontWeight.Bold,
+                        fontSize = 18.sp,
+                        color = MaterialTheme.colorScheme.onSurface,
+                        textAlign = TextAlign.Center
+                    )
+                    Spacer(modifier = Modifier.height(6.dp))
+                    Text(
+                        text = ocrModelState.message,
+                        fontFamily = PlusJakartaFontFamily,
+                        fontSize = 13.sp,
+                        lineHeight = 19.sp,
+                        color = MaterialTheme.colorScheme.onSurfaceVariant,
+                        textAlign = TextAlign.Center
+                    )
+                    Spacer(modifier = Modifier.height(18.dp))
+                    Button(
+                        onClick = onDownloadOcrModel,
+                        shape = RoundedCornerShape(12.dp),
+                        border = BorderStroke(1.25.dp, MaterialTheme.colorScheme.onPrimaryContainer),
+                        modifier = Modifier
+                            .height(48.dp)
+                            .testTag("search_retry_ocr_btn")
+                    ) {
+                        Icon(
+                            imageVector = Icons.Outlined.Download,
+                            contentDescription = null,
+                            modifier = Modifier.size(18.dp)
+                        )
+                        Spacer(modifier = Modifier.width(8.dp))
+                        Text(
+                            text = "Retry Download",
+                            fontFamily = PlusJakartaFontFamily,
+                            fontWeight = FontWeight.SemiBold,
+                            fontSize = 13.5.sp
+                        )
+                    }
+                }
+
+                is OcrModelState.Unavailable -> {
+                    Icon(
+                        imageVector = Icons.Outlined.ErrorOutline,
+                        contentDescription = null,
+                        tint = MaterialTheme.colorScheme.onSurfaceVariant,
+                        modifier = Modifier.size(40.dp)
+                    )
+                    Spacer(modifier = Modifier.height(12.dp))
+                    Text(
+                        text = "OCR search unavailable",
+                        fontFamily = PlayfairFontFamily,
+                        fontWeight = FontWeight.Bold,
+                        fontSize = 18.sp,
+                        color = MaterialTheme.colorScheme.onSurface,
+                        textAlign = TextAlign.Center
+                    )
+                    Spacer(modifier = Modifier.height(6.dp))
+                    Text(
+                        text = ocrModelState.message,
+                        fontFamily = PlusJakartaFontFamily,
+                        fontSize = 13.sp,
+                        lineHeight = 19.sp,
+                        color = MaterialTheme.colorScheme.onSurfaceVariant,
+                        textAlign = TextAlign.Center
+                    )
+                }
+
+                OcrModelState.Installed -> Unit
+            }
         }
     }
 }

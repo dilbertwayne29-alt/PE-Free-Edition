@@ -148,6 +148,10 @@ fun PEDeskApp(viewModel: NewspaperViewModel) {
     val searchResults by viewModel.searchResults.collectAsStateWithLifecycle()
     val isSearching by viewModel.isSearching.collectAsStateWithLifecycle()
     val ocrIndexStatus by viewModel.ocrIndexStatus.collectAsStateWithLifecycle()
+    val ocrModelState by viewModel.ocrModelState.collectAsStateWithLifecycle()
+    val activePageHighlight by viewModel.activePageHighlight.collectAsStateWithLifecycle()
+    val isCheckingEmbeddedText by viewModel.isCheckingEmbeddedText.collectAsStateWithLifecycle()
+    val embeddedTextReport by viewModel.embeddedTextReport.collectAsStateWithLifecycle()
     val updateCheckState by viewModel.updateCheckState.collectAsStateWithLifecycle()
     val apkDownloadState by viewModel.apkDownloadState.collectAsStateWithLifecycle()
     val showUpdatePromptDialog by viewModel.showUpdatePromptDialog.collectAsStateWithLifecycle()
@@ -497,6 +501,9 @@ fun PEDeskApp(viewModel: NewspaperViewModel) {
             storageStats = storageStats,
             updateCheckState = updateCheckState,
             apkDownloadState = apkDownloadState,
+            ocrModelState = ocrModelState,
+            isCheckingEmbeddedText = isCheckingEmbeddedText,
+            embeddedTextReport = embeddedTextReport,
             onSelectThemeMode = { mode -> viewModel.setThemeMode(mode) },
             onToggleWifiOnlyDownloads = { enabled -> viewModel.setWifiOnlyDownloads(enabled) },
             onToggleRememberLastPage = { enabled -> viewModel.setRememberLastPagePerEdition(enabled) },
@@ -505,6 +512,8 @@ fun PEDeskApp(viewModel: NewspaperViewModel) {
             },
             onResetDownloadFolder = { viewModel.resetDownloadFolderToDefault() },
             onClearTemporaryCache = { viewModel.clearTemporaryCache() },
+            onDownloadOcrModel = { viewModel.downloadOcrModel() },
+            onCheckEmbeddedText = { viewModel.checkDownloadedPdfsForEmbeddedText() },
             onGitHubRepoChange = { repo -> viewModel.setGitHubRepo(repo) },
             onCheckForUpdates = { repo -> viewModel.checkForGitHubUpdates(repo) },
             onDownloadAndInstallUpdate = { release -> viewModel.downloadAndInstallUpdate(release) },
@@ -733,6 +742,11 @@ fun PEDeskApp(viewModel: NewspaperViewModel) {
                         val activeDownloadProgress = downloadProgressByDate[state.edition.date.dateKey]
                         val isEditionSaved = state.cachedPdfFile != null ||
                             cachedEditionDateKeys.contains(state.edition.date.dateKey)
+                        val displayedPageForHighlights = if (isViewingPaper) currentPage else 1
+                        val matchingHighlight = activePageHighlight?.takeIf {
+                            it.dateKey == state.edition.date.dateKey &&
+                                it.pageNumber == displayedPageForHighlights
+                        }
                         NewspaperReaderView(
                             edition = state.edition,
                             cachedPdfFile = state.cachedPdfFile,
@@ -746,6 +760,9 @@ fun PEDeskApp(viewModel: NewspaperViewModel) {
                             canGoPrevDay = canGoPrevDay,
                             canGoNextDay = canGoNextDay,
                             downloadProgress = activeDownloadProgress,
+                            highlightRects = matchingHighlight?.rects.orEmpty(),
+                            highlightQuery = matchingHighlight?.query,
+                            onClearHighlights = { viewModel.clearActivePageHighlight() },
                             onOpenPaper = { viewModel.onReadOrDownloadButtonClicked() },
                             onPrevDay = { viewModel.walkDay(-1) },
                             onNextDay = { viewModel.walkDay(1) },
@@ -763,7 +780,9 @@ fun PEDeskApp(viewModel: NewspaperViewModel) {
                         results = searchResults,
                         isSearching = isSearching,
                         indexStatus = ocrIndexStatus,
+                        ocrModelState = ocrModelState,
                         downloadedEditionCount = cachedEditionDateKeys.size,
+                        onDownloadOcrModel = { viewModel.downloadOcrModel() },
                         onResultClick = { date, page ->
                             viewModel.openEditionAtPage(date, page)
                         },

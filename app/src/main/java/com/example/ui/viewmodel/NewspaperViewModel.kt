@@ -14,10 +14,15 @@ import com.example.data.prefs.AppPreferences
 import com.example.data.prefs.AppThemeMode
 import com.example.data.prefs.UserSettings
 import com.example.data.repository.NewspaperRepository
+import com.example.data.search.NormalizedHighlightRect
 import com.example.data.search.OcrIndexStatus
 import com.example.data.search.OcrIndexer
+import com.example.data.search.OcrModelManager
+import com.example.data.search.OcrModelState
 import com.example.data.search.OcrSearchDatabase
 import com.example.data.search.SearchResultItem
+import com.example.data.storage.PdfEmbeddedTextInspector
+import com.example.data.storage.PdfEmbeddedTextReport
 import com.example.data.storage.StorageStats
 import com.example.data.update.ApkDownloadState
 import com.example.data.update.GitHubReleaseInfo
@@ -63,6 +68,13 @@ sealed interface EditionUiState {
     ) : EditionUiState
 }
 
+data class ActivePageHighlight(
+    val dateKey: String,
+    val pageNumber: Int,
+    val query: String,
+    val rects: List<NormalizedHighlightRect>
+)
+
 class NewspaperViewModel(application: Application) : AndroidViewModel(application) {
 
     private val repository = NewspaperRepository(application)
@@ -74,6 +86,8 @@ class NewspaperViewModel(application: Application) : AndroidViewModel(applicatio
     private val updateChecker = GitHubUpdateChecker(application, okHttpClient)
     private val ocrDatabase = OcrSearchDatabase(application)
     private val ocrIndexer = OcrIndexer(ocrDatabase)
+    private val ocrModelManager = OcrModelManager(application)
+    val ocrModelState: StateFlow<OcrModelState> = ocrModelManager.state
     private val ocrIndexMutex = Mutex()
     private val ocrNeedsRescan = AtomicBoolean(false)
 
@@ -106,6 +120,15 @@ class NewspaperViewModel(application: Application) : AndroidViewModel(applicatio
 
     private val _ocrIndexStatus = MutableStateFlow(OcrIndexStatus())
     val ocrIndexStatus: StateFlow<OcrIndexStatus> = _ocrIndexStatus.asStateFlow()
+
+    private val _activePageHighlight = MutableStateFlow<ActivePageHighlight?>(null)
+    val activePageHighlight: StateFlow<ActivePageHighlight?> = _activePageHighlight.asStateFlow()
+
+    private val _isCheckingEmbeddedText = MutableStateFlow(false)
+    val isCheckingEmbeddedText: StateFlow<Boolean> = _isCheckingEmbeddedText.asStateFlow()
+
+    private val _embeddedTextReport = MutableStateFlow<PdfEmbeddedTextReport?>(null)
+    val embeddedTextReport: StateFlow<PdfEmbeddedTextReport?> = _embeddedTextReport.asStateFlow()
 
     private val _userSettings = MutableStateFlow(userPreferences.loadSettings())
     val userSettings: StateFlow<UserSettings> = _userSettings.asStateFlow()
@@ -172,7 +195,9 @@ class NewspaperViewModel(application: Application) : AndroidViewModel(applicatio
 
     init {
         initializeArchiveAndLatestEdition()
-        ensureDownloadedEditionsIndexed()
+        ocrModelManager.checkAvailability {
+            ensureDownloadedEditionsIndexed()
+        }
         checkForGitHubUpdates(silent = true)
     }
 
@@ -430,7 +455,20 @@ class NewspaperViewModel(application: Application) : AndroidViewModel(applicatio
 
     fun openSearch() {
         _isSearchOpen.value = true
-        ensureDownloadedEditionsIndexed()
+        if (ocrModelState.value is OcrModelState.Installed) {
+            ensureDownloadedEditionsIndexed()
+        } else if (ocrModelState.value !is OcrModelState.Downloading) {
+            ocrModelManager.checkAvailability {
+                ensureDownloadedEditionsIndexed()
+            }
+        }
+    }
+
+    fun downloadOcrModel() {
+        ocrModelManager.startDownload {
+            _toastMessage.tryEmit("OCR model ready — scanning downloaded editions")
+            ensureDownloadedEditionsIndexed()
+        }
     }
 
     fun closeSearch() {
@@ -463,16 +501,43 @@ class NewspaperViewModel(application: Application) : AndroidViewModel(applicatio
         }
     }
 
+    fun clearActivePageHighlight() {
+        _activePageHighlight.value = null
+    }
+
+    fun checkDownloadedPdfsForEmbeddedText() {
+        if (_isCheckingEmbeddedText.value) return
+        _isCheckingEmbeddedText.value = true
+        viewModelScope.launch(Dispatchers.IO) {
+            try {
+                val keys = repository.getAllCachedPdfDateKeys()
+                    .sortedDescending()
+                    .take(5)
+                val files = keys.mapNotNull { key ->
+                    val date = EditionDate.fromDateKey(key) ?: return@mapNotNull null
+                    val file = repository.getOrRestoreSavedPdf(date) ?: return@mapNotNull null
+                    date to file
+                }
+                _embeddedTextReport.value = PdfEmbeddedTextInspector.inspectEditions(files)
+            } finally {
+                _isCheckingEmbeddedText.value = false
+            }
+        }
+    }
+
     /**
-     * Opens a downloaded edition straight into full-paper reading mode on the matched page.
+     * Opens a downloaded edition straight into full-paper reading mode on the matched page,
+     * preserving the active search query's word highlight boxes on that page.
      */
     fun openEditionAtPage(date: EditionDate, page: Int) {
+        val highlightQuery = _searchQuery.value.trim()
         closeSearch()
         loadJob?.cancel()
         _currentDate.value = date
         viewModelScope.launch {
             val cachedPdf = repository.getOrRestoreSavedPdf(date)
             if (cachedPdf == null || !cachedPdf.exists()) {
+                _activePageHighlight.value = null
                 _toastMessage.tryEmit("Could not open ${date.formatCompactDisplay()} offline copy")
                 loadEdition(date)
                 return@launch
@@ -481,6 +546,23 @@ class NewspaperViewModel(application: Application) : AndroidViewModel(applicatio
                 repository.readPdfPageCount(cachedPdf)
             }.coerceAtLeast(1)
             val targetPage = page.coerceIn(1, pageCount)
+            val highlightRects = if (highlightQuery.isNotEmpty()) {
+                withContext(Dispatchers.IO) {
+                    ocrDatabase.getHighlightRects(date.dateKey, targetPage, highlightQuery)
+                }
+            } else {
+                emptyList()
+            }
+            _activePageHighlight.value = if (highlightQuery.isNotEmpty() && highlightRects.isNotEmpty()) {
+                ActivePageHighlight(
+                    dateKey = date.dateKey,
+                    pageNumber = targetPage,
+                    query = highlightQuery,
+                    rects = highlightRects
+                )
+            } else {
+                null
+            }
             val earliest = _earliestAvailableDate.value
             val latest = _latestAvailableDate.value
             val unavailable = _unavailableDateKeys.value
@@ -517,6 +599,7 @@ class NewspaperViewModel(application: Application) : AndroidViewModel(applicatio
      * atomically for newly downloaded editions before finishing so multi-downloads never get skipped.
      */
     fun ensureDownloadedEditionsIndexed() {
+        if (ocrModelState.value !is OcrModelState.Installed) return
         ocrNeedsRescan.set(true)
         if (ocrIndexJob?.isActive == true) return
         ocrIndexJob = workScope.launch(Dispatchers.IO) {
@@ -575,16 +658,29 @@ class NewspaperViewModel(application: Application) : AndroidViewModel(applicatio
                         )
 
                         val succeeded = try {
-                            ocrIndexer.indexEditionPdf(date, pdfFile) { page, total ->
-                                _ocrIndexStatus.value = OcrIndexStatus(
-                                    isIndexing = true,
-                                    currentDate = date,
-                                    currentPage = page,
-                                    totalPagesInEdition = total,
-                                    indexedEditionCount = indexedCount,
-                                    totalDownloadedEditionCount = lastTotalDownloaded
-                                )
-                            }
+                            ocrIndexer.indexEditionPdf(
+                                date = date,
+                                pdfFile = pdfFile,
+                                onPageProgress = { page, total ->
+                                    _ocrIndexStatus.value = OcrIndexStatus(
+                                        isIndexing = true,
+                                        currentDate = date,
+                                        currentPage = page,
+                                        totalPagesInEdition = total,
+                                        indexedEditionCount = indexedCount,
+                                        totalDownloadedEditionCount = lastTotalDownloaded
+                                    )
+                                },
+                                onPageIndexed = { _, _ ->
+                                    val activeQuery = _searchQuery.value.trim()
+                                    if (activeQuery.isNotEmpty()) {
+                                        val updatedResults = ocrDatabase.search(activeQuery)
+                                        if (_searchQuery.value.trim() == activeQuery) {
+                                            _searchResults.value = updatedResults
+                                        }
+                                    }
+                                }
+                            )
                         } catch (ce: CancellationException) {
                             throw ce
                         } catch (_: Exception) {

@@ -1,0 +1,124 @@
+package com.example
+
+import android.content.Context
+import androidx.test.core.app.ApplicationProvider
+import com.example.data.model.EditionDate
+import com.example.data.search.NormalizedPageText
+import com.example.data.search.OcrSearchDatabase
+import com.example.data.search.OcrWordBox
+import com.example.data.storage.PdfEmbeddedTextInspector
+import org.junit.Assert.assertEquals
+import org.junit.Assert.assertFalse
+import org.junit.Assert.assertNotNull
+import org.junit.Assert.assertTrue
+import org.junit.Test
+import org.junit.runner.RunWith
+import org.robolectric.RobolectricTestRunner
+import org.robolectric.annotation.Config
+import java.io.ByteArrayOutputStream
+import java.util.zip.Deflater
+
+@RunWith(RobolectricTestRunner::class)
+@Config(sdk = [34])
+class SearchAndPdfInspectorTest {
+
+    @Test
+    fun testIncrementalPageIndexingResumeAndWordHighlights() {
+        val context = ApplicationProvider.getApplicationContext<Context>()
+        val db = OcrSearchDatabase(context)
+        val dateKey = "20261215"
+        val pdfSize = 1_234_567L
+
+        db.clearEditionIndex(dateKey)
+
+        // Save only page 1 incrementally — should be immediately searchable, NOT yet marked complete
+        db.upsertPageIndex(
+            dateKey = dateKey,
+            pdfSize = pdfSize,
+            totalPageCount = 3,
+            pageNumber = 1,
+            normalized = NormalizedPageText(
+                displayText = "Bloomsburg council approves bridge repair",
+                searchText = "bloomsburg council approves bridge repair"
+            ),
+            wordBoxes = listOf(
+                OcrWordBox("blooms-", 0.10f, 0.20f, 0.20f, 0.22f),
+                OcrWordBox("burg", 0.21f, 0.20f, 0.29f, 0.22f),
+                OcrWordBox("council", 0.30f, 0.20f, 0.42f, 0.22f),
+                OcrWordBox("bridge", 0.10f, 0.30f, 0.22f, 0.32f)
+            )
+        )
+
+        assertFalse(db.isEditionIndexed(dateKey, pdfSize))
+        assertEquals(setOf(1), db.getIndexedPagesForEdition(dateKey, pdfSize))
+
+        val liveHits = db.search("council")
+        assertTrue(liveHits.any { it.date.dateKey == dateKey && it.pageNumber == 1 })
+
+        // Single-word highlight box matches exact word
+        val councilBoxes = db.getHighlightRects(dateKey, 1, "council")
+        assertEquals(1, councilBoxes.size)
+        assertEquals(0.30f, councilBoxes.first().left, 0.001f)
+
+        // Wrapped hyphenated word ("blooms-" + "burg") highlights both boxes
+        val townBoxes = db.getHighlightRects(dateKey, 1, "Bloomsburg")
+        assertEquals(2, townBoxes.size)
+        assertEquals(0.10f, townBoxes[0].left, 0.001f)
+        assertEquals(0.21f, townBoxes[1].left, 0.001f)
+
+        // Marking edition complete flips isEditionIndexed to true
+        db.markEditionIndexComplete(dateKey, pdfSize, 3)
+        assertTrue(db.isEditionIndexed(dateKey, pdfSize))
+        assertTrue(db.getIndexedEditionDateKeys().contains(dateKey))
+
+        // PDF size mismatch clears stale partial index so re-scan starts clean
+        assertTrue(db.getIndexedPagesForEdition(dateKey, pdfSize + 10L).isEmpty())
+        assertFalse(db.isEditionIndexed(dateKey, pdfSize + 10L))
+    }
+
+    @Test
+    fun testPdfEmbeddedTextInspectorDetectsFlateTextAndImageOnlyPdfs() {
+        val date = EditionDate(2026, 12, 18)
+
+        // 1. FlateDecode compressed text stream with real BT/Tj/ET operators
+        val rawContent = "BT /F1 12 Tf 72 720 Td (Bloomsburg Press Enterprise) Tj ET"
+        val deflater = Deflater()
+        deflater.setInput(rawContent.toByteArray(Charsets.ISO_8859_1))
+        deflater.finish()
+        val buf = ByteArray(512)
+        val compressedOut = ByteArrayOutputStream()
+        while (!deflater.finished()) {
+            val n = deflater.deflate(buf)
+            compressedOut.write(buf, 0, n)
+        }
+        deflater.end()
+
+        val pdfWithText = ByteArrayOutputStream().apply {
+            write("%PDF-1.4\n1 0 obj << /Type /Font /BaseFont /Helvetica >> endobj\n".toByteArray(Charsets.ISO_8859_1))
+            write("2 0 obj << /Filter /FlateDecode /Length ${compressedOut.size()} >>\nstream\n".toByteArray(Charsets.ISO_8859_1))
+            write(compressedOut.toByteArray())
+            write("\nendstream\nendobj\n%%EOF".toByteArray(Charsets.ISO_8859_1))
+        }.toByteArray()
+
+        val textResult = PdfEmbeddedTextInspector.inspectPdfBytes(date, pdfWithText)
+        assertTrue(textResult.hasFonts)
+        assertTrue(textResult.hasTextOperators)
+        assertNotNull(textResult.sampleSnippet)
+        assertTrue(textResult.sampleSnippet!!.contains("Bloomsburg"))
+
+        // 2. Pure image-only PDF with no fonts or text drawing operators
+        val imageOnlyPdf = """
+            %PDF-1.4
+            1 0 obj << /Type /XObject /Subtype /Image /Width 1200 /Height 2200 >>
+            stream
+            \u00FF\u00D8\u00FF\u00E0JFIF
+            endstream
+            endobj
+            %%EOF
+        """.trimIndent().toByteArray(Charsets.ISO_8859_1)
+
+        val imageResult = PdfEmbeddedTextInspector.inspectPdfBytes(date, imageOnlyPdf)
+        assertFalse(imageResult.hasFonts)
+        assertFalse(imageResult.hasTextOperators)
+    }
+}

@@ -15,8 +15,28 @@ data class SearchResultItem(
 )
 
 /**
- * Lightweight zero-KSP SQLite + FTS4 database storing OCR-extracted text for all downloaded editions.
- * Uses Android's built-in SQLiteOpenHelper (no Room/KSP annotation processing required).
+ * Page-normalized bounding box (0f..1f relative to rendered page width/height)
+ * for highlighting OCR-matched words directly on top of the newspaper page.
+ */
+data class NormalizedHighlightRect(
+    val left: Float,
+    val top: Float,
+    val right: Float,
+    val bottom: Float
+)
+
+data class OcrWordBox(
+    val word: String,
+    val leftNorm: Float,
+    val topNorm: Float,
+    val rightNorm: Float,
+    val bottomNorm: Float
+)
+
+/**
+ * Lightweight zero-KSP SQLite + FTS4 database storing OCR-extracted text and normalized word
+ * coordinates for all downloaded editions. Supports page-by-page incremental persistence so
+ * search results appear live and interrupted scans resume cleanly.
  */
 class OcrSearchDatabase(context: Context) : SQLiteOpenHelper(
     context.applicationContext,
@@ -32,10 +52,15 @@ class OcrSearchDatabase(context: Context) : SQLiteOpenHelper(
                 $COL_DATE_KEY TEXT PRIMARY KEY,
                 $COL_PAGE_COUNT INTEGER NOT NULL,
                 $COL_PDF_SIZE INTEGER NOT NULL,
-                $COL_INDEXED_AT INTEGER NOT NULL
+                $COL_INDEXED_AT INTEGER NOT NULL,
+                $COL_IS_COMPLETE INTEGER NOT NULL DEFAULT 1
             )
             """.trimIndent()
         )
+        createPageTables(db)
+    }
+
+    private fun createPageTables(db: SQLiteDatabase) {
         db.execSQL(
             """
             CREATE TABLE IF NOT EXISTS $TABLE_PAGE_TEXTS (
@@ -58,19 +83,47 @@ class OcrSearchDatabase(context: Context) : SQLiteOpenHelper(
             )
             """.trimIndent()
         )
+        db.execSQL(
+            """
+            CREATE TABLE IF NOT EXISTS $TABLE_PAGE_WORDS (
+                $COL_DATE_KEY TEXT NOT NULL,
+                $COL_PAGE_NUMBER INTEGER NOT NULL,
+                $COL_WORD TEXT NOT NULL,
+                $COL_LEFT_NORM REAL NOT NULL,
+                $COL_TOP_NORM REAL NOT NULL,
+                $COL_RIGHT_NORM REAL NOT NULL,
+                $COL_BOTTOM_NORM REAL NOT NULL
+            )
+            """.trimIndent()
+        )
+        db.execSQL(
+            """
+            CREATE INDEX IF NOT EXISTS $IDX_PAGE_WORDS_LOOKUP
+            ON $TABLE_PAGE_WORDS ($COL_DATE_KEY, $COL_PAGE_NUMBER)
+            """.trimIndent()
+        )
     }
 
     override fun onUpgrade(db: SQLiteDatabase, oldVersion: Int, newVersion: Int) {
-        db.execSQL("DROP TABLE IF EXISTS $TABLE_PAGE_FTS")
-        db.execSQL("DROP TABLE IF EXISTS $TABLE_PAGE_TEXTS")
-        db.execSQL("DROP TABLE IF EXISTS $TABLE_INDEXED_EDITIONS")
-        onCreate(db)
+        // Non-destructive upgrade from v1 -> v2: keep existing indexed text while adding
+        // incremental completion flag and normalized word bounding boxes.
+        if (oldVersion < 2) {
+            try {
+                db.execSQL(
+                    "ALTER TABLE $TABLE_INDEXED_EDITIONS ADD COLUMN $COL_IS_COMPLETE INTEGER NOT NULL DEFAULT 1"
+                )
+            } catch (_: Exception) {
+                // Column may already exist if upgraded partially
+            }
+            createPageTables(db)
+        }
     }
 
+    /** Returns date keys whose full edition index has completed. */
     fun getIndexedEditionDateKeys(): Set<String> {
         val keys = HashSet<String>()
         readableDatabase.rawQuery(
-            "SELECT $COL_DATE_KEY FROM $TABLE_INDEXED_EDITIONS",
+            "SELECT $COL_DATE_KEY FROM $TABLE_INDEXED_EDITIONS WHERE $COL_IS_COMPLETE = 1",
             null
         ).use { cursor ->
             while (cursor.moveToNext()) {
@@ -82,10 +135,12 @@ class OcrSearchDatabase(context: Context) : SQLiteOpenHelper(
 
     fun isEditionIndexed(dateKey: String, expectedPdfSize: Long? = null): Boolean {
         readableDatabase.rawQuery(
-            "SELECT $COL_PDF_SIZE FROM $TABLE_INDEXED_EDITIONS WHERE $COL_DATE_KEY = ?",
+            "SELECT $COL_PDF_SIZE, $COL_IS_COMPLETE FROM $TABLE_INDEXED_EDITIONS WHERE $COL_DATE_KEY = ?",
             arrayOf(dateKey)
         ).use { cursor ->
             if (!cursor.moveToFirst()) return false
+            val isComplete = cursor.getInt(1) == 1
+            if (!isComplete) return false
             if (expectedPdfSize != null && expectedPdfSize > 0L) {
                 return cursor.getLong(0) == expectedPdfSize
             }
@@ -93,6 +148,161 @@ class OcrSearchDatabase(context: Context) : SQLiteOpenHelper(
         }
     }
 
+    /**
+     * Returns page numbers already saved for [dateKey] if its recorded PDF size matches
+     * [expectedPdfSize], allowing interrupted scans to resume cleanly from the next page.
+     */
+    fun getIndexedPagesForEdition(dateKey: String, expectedPdfSize: Long): Set<Int> {
+        val storedSize = readableDatabase.rawQuery(
+            "SELECT $COL_PDF_SIZE FROM $TABLE_INDEXED_EDITIONS WHERE $COL_DATE_KEY = ?",
+            arrayOf(dateKey)
+        ).use { cursor ->
+            if (!cursor.moveToFirst()) return emptySet()
+            cursor.getLong(0)
+        }
+        if (storedSize != expectedPdfSize) {
+            // PDF changed on disk; wipe stale rows so it re-indexes cleanly
+            clearEditionIndex(dateKey)
+            return emptySet()
+        }
+
+        val pages = HashSet<Int>()
+        readableDatabase.rawQuery(
+            "SELECT $COL_PAGE_NUMBER FROM $TABLE_PAGE_TEXTS WHERE $COL_DATE_KEY = ?",
+            arrayOf(dateKey)
+        ).use { cursor ->
+            while (cursor.moveToNext()) {
+                pages.add(cursor.getInt(0))
+            }
+        }
+        return pages
+    }
+
+    /** Loads existing plain text for [dateKey] to seed the de-hyphenation corpus when resuming. */
+    fun getSavedDisplayTextForEdition(dateKey: String): List<String> {
+        val texts = ArrayList<String>()
+        readableDatabase.rawQuery(
+            "SELECT $COL_DISPLAY_TEXT FROM $TABLE_PAGE_TEXTS WHERE $COL_DATE_KEY = ?",
+            arrayOf(dateKey)
+        ).use { cursor ->
+            while (cursor.moveToNext()) {
+                texts.add(cursor.getString(0))
+            }
+        }
+        return texts
+    }
+
+    /**
+     * Incrementally writes a single scanned page (text, FTS4 row, and normalized word boxes)
+     * in one fast transaction so matches become searchable right away and progress persists.
+     */
+    fun upsertPageIndex(
+        dateKey: String,
+        pdfSize: Long,
+        totalPageCount: Int,
+        pageNumber: Int,
+        normalized: NormalizedPageText,
+        wordBoxes: List<OcrWordBox>
+    ) {
+        val db = writableDatabase
+        db.beginTransaction()
+        try {
+            val pageArg = pageNumber.toString()
+            db.delete(
+                TABLE_PAGE_TEXTS,
+                "$COL_DATE_KEY = ? AND $COL_PAGE_NUMBER = ?",
+                arrayOf(dateKey, pageArg)
+            )
+            db.delete(
+                TABLE_PAGE_FTS,
+                "$COL_DATE_KEY = ? AND $COL_PAGE_NUMBER = ?",
+                arrayOf(dateKey, pageArg)
+            )
+            db.delete(
+                TABLE_PAGE_WORDS,
+                "$COL_DATE_KEY = ? AND $COL_PAGE_NUMBER = ?",
+                arrayOf(dateKey, pageArg)
+            )
+
+            val pageValues = ContentValues().apply {
+                put(COL_DATE_KEY, dateKey)
+                put(COL_PAGE_NUMBER, pageNumber)
+                put(COL_DISPLAY_TEXT, normalized.displayText)
+                put(COL_SEARCH_TEXT, normalized.searchText)
+            }
+            db.insert(TABLE_PAGE_TEXTS, null, pageValues)
+
+            val ftsValues = ContentValues().apply {
+                put(COL_DATE_KEY, dateKey)
+                put(COL_PAGE_NUMBER, pageNumber)
+                put(COL_DISPLAY_TEXT, normalized.displayText)
+                put(COL_SEARCH_TEXT, normalized.searchText)
+            }
+            db.insert(TABLE_PAGE_FTS, null, ftsValues)
+
+            val wordValues = ContentValues()
+            for (box in wordBoxes) {
+                wordValues.clear()
+                wordValues.put(COL_DATE_KEY, dateKey)
+                wordValues.put(COL_PAGE_NUMBER, pageNumber)
+                wordValues.put(COL_WORD, box.word)
+                wordValues.put(COL_LEFT_NORM, box.leftNorm)
+                wordValues.put(COL_TOP_NORM, box.topNorm)
+                wordValues.put(COL_RIGHT_NORM, box.rightNorm)
+                wordValues.put(COL_BOTTOM_NORM, box.bottomNorm)
+                db.insert(TABLE_PAGE_WORDS, null, wordValues)
+            }
+
+            val metaValues = ContentValues().apply {
+                put(COL_DATE_KEY, dateKey)
+                put(COL_PAGE_COUNT, totalPageCount)
+                put(COL_PDF_SIZE, pdfSize)
+                put(COL_INDEXED_AT, System.currentTimeMillis())
+                put(COL_IS_COMPLETE, 0)
+            }
+            db.insertWithOnConflict(
+                TABLE_INDEXED_EDITIONS,
+                null,
+                metaValues,
+                SQLiteDatabase.CONFLICT_REPLACE
+            )
+            db.setTransactionSuccessful()
+        } finally {
+            db.endTransaction()
+        }
+    }
+
+    fun markEditionIndexComplete(dateKey: String, pdfSize: Long, totalPageCount: Int) {
+        val metaValues = ContentValues().apply {
+            put(COL_DATE_KEY, dateKey)
+            put(COL_PAGE_COUNT, totalPageCount)
+            put(COL_PDF_SIZE, pdfSize)
+            put(COL_INDEXED_AT, System.currentTimeMillis())
+            put(COL_IS_COMPLETE, 1)
+        }
+        writableDatabase.insertWithOnConflict(
+            TABLE_INDEXED_EDITIONS,
+            null,
+            metaValues,
+            SQLiteDatabase.CONFLICT_REPLACE
+        )
+    }
+
+    fun clearEditionIndex(dateKey: String) {
+        val db = writableDatabase
+        db.beginTransaction()
+        try {
+            db.delete(TABLE_PAGE_WORDS, "$COL_DATE_KEY = ?", arrayOf(dateKey))
+            db.delete(TABLE_PAGE_FTS, "$COL_DATE_KEY = ?", arrayOf(dateKey))
+            db.delete(TABLE_PAGE_TEXTS, "$COL_DATE_KEY = ?", arrayOf(dateKey))
+            db.delete(TABLE_INDEXED_EDITIONS, "$COL_DATE_KEY = ?", arrayOf(dateKey))
+            db.setTransactionSuccessful()
+        } finally {
+            db.endTransaction()
+        }
+    }
+
+    /** Replaces an entire edition atomically (kept for unit tests & full re-index helpers). */
     fun replaceEditionIndex(
         dateKey: String,
         pdfSize: Long,
@@ -101,6 +311,7 @@ class OcrSearchDatabase(context: Context) : SQLiteOpenHelper(
         val db = writableDatabase
         db.beginTransaction()
         try {
+            db.delete(TABLE_PAGE_WORDS, "$COL_DATE_KEY = ?", arrayOf(dateKey))
             db.delete(TABLE_PAGE_TEXTS, "$COL_DATE_KEY = ?", arrayOf(dateKey))
             db.delete(TABLE_PAGE_FTS, "$COL_DATE_KEY = ?", arrayOf(dateKey))
 
@@ -127,6 +338,7 @@ class OcrSearchDatabase(context: Context) : SQLiteOpenHelper(
                 put(COL_PAGE_COUNT, pages.size)
                 put(COL_PDF_SIZE, pdfSize)
                 put(COL_INDEXED_AT, System.currentTimeMillis())
+                put(COL_IS_COMPLETE, 1)
             }
             db.insertWithOnConflict(
                 TABLE_INDEXED_EDITIONS,
@@ -141,7 +353,15 @@ class OcrSearchDatabase(context: Context) : SQLiteOpenHelper(
     }
 
     fun removeEditionsNotIn(validDateKeys: Set<String>) {
-        val existing = getIndexedEditionDateKeys()
+        val existing = HashSet<String>()
+        readableDatabase.rawQuery(
+            "SELECT $COL_DATE_KEY FROM $TABLE_INDEXED_EDITIONS",
+            null
+        ).use { cursor ->
+            while (cursor.moveToNext()) {
+                existing.add(cursor.getString(0))
+            }
+        }
         val stale = existing - validDateKeys
         if (stale.isEmpty()) return
 
@@ -149,6 +369,7 @@ class OcrSearchDatabase(context: Context) : SQLiteOpenHelper(
         db.beginTransaction()
         try {
             for (dateKey in stale) {
+                db.delete(TABLE_PAGE_WORDS, "$COL_DATE_KEY = ?", arrayOf(dateKey))
                 db.delete(TABLE_PAGE_FTS, "$COL_DATE_KEY = ?", arrayOf(dateKey))
                 db.delete(TABLE_PAGE_TEXTS, "$COL_DATE_KEY = ?", arrayOf(dateKey))
                 db.delete(TABLE_INDEXED_EDITIONS, "$COL_DATE_KEY = ?", arrayOf(dateKey))
@@ -157,6 +378,102 @@ class OcrSearchDatabase(context: Context) : SQLiteOpenHelper(
         } finally {
             db.endTransaction()
         }
+    }
+
+    /**
+     * Returns normalized (0f..1f) highlight rectangles for all words on [dateKey] / [pageNumber]
+     * matching [rawQuery]. Handles exact matches, prefix matches, hyphenated compounds, and
+     * words split across a line wrap (e.g. "blooms-" + "burg").
+     */
+    fun getHighlightRects(
+        dateKey: String,
+        pageNumber: Int,
+        rawQuery: String
+    ): List<NormalizedHighlightRect> {
+        val terms = extractNormalizedTerms(rawQuery)
+        if (terms.isEmpty()) return emptyList()
+
+        val words = ArrayList<OcrWordBox>()
+        readableDatabase.rawQuery(
+            """
+            SELECT $COL_WORD, $COL_LEFT_NORM, $COL_TOP_NORM, $COL_RIGHT_NORM, $COL_BOTTOM_NORM
+            FROM $TABLE_PAGE_WORDS
+            WHERE $COL_DATE_KEY = ? AND $COL_PAGE_NUMBER = ?
+            """.trimIndent(),
+            arrayOf(dateKey, pageNumber.toString())
+        ).use { cursor ->
+            while (cursor.moveToNext()) {
+                words.add(
+                    OcrWordBox(
+                        word = cursor.getString(0),
+                        leftNorm = cursor.getFloat(1),
+                        topNorm = cursor.getFloat(2),
+                        rightNorm = cursor.getFloat(3),
+                        bottomNorm = cursor.getFloat(4)
+                    )
+                )
+            }
+        }
+        if (words.isEmpty()) return emptyList()
+
+        val rects = ArrayList<NormalizedHighlightRect>()
+        for (i in words.indices) {
+            val box = words[i]
+            val cleanedWord = box.word.filter { it.isLetterOrDigit() }
+            if (cleanedWord.isEmpty()) continue
+
+            var matchedSingle = false
+            for (term in terms) {
+                if (cleanedWord == term || (term.length >= 3 && cleanedWord.startsWith(term))) {
+                    rects.add(
+                        NormalizedHighlightRect(
+                            left = box.leftNorm,
+                            top = box.topNorm,
+                            right = box.rightNorm,
+                            bottom = box.bottomNorm
+                        )
+                    )
+                    matchedSingle = true
+                    break
+                }
+            }
+
+            // Check wrapped hyphenated word split across two consecutive word boxes (e.g. "blooms-" + "burg")
+            if (!matchedSingle && i + 1 < words.size && box.word.endsWith("-")) {
+                val nextBox = words[i + 1]
+                val merged = cleanedWord + nextBox.word.filter { it.isLetterOrDigit() }
+                if (merged.isNotEmpty() && terms.any { term ->
+                        merged == term || (term.length >= 3 && merged.startsWith(term))
+                    }
+                ) {
+                    rects.add(
+                        NormalizedHighlightRect(
+                            left = box.leftNorm,
+                            top = box.topNorm,
+                            right = box.rightNorm,
+                            bottom = box.bottomNorm
+                        )
+                    )
+                    rects.add(
+                        NormalizedHighlightRect(
+                            left = nextBox.leftNorm,
+                            top = nextBox.topNorm,
+                            right = nextBox.rightNorm,
+                            bottom = nextBox.bottomNorm
+                        )
+                    )
+                }
+            }
+        }
+        return rects
+    }
+
+    private fun extractNormalizedTerms(rawQuery: String): List<String> {
+        return NewspaperTextNormalizer.cleanForSearch(rawQuery)
+            .split(Regex("[\\s-]+"))
+            .map { token -> token.filter { it.isLetterOrDigit() } }
+            .filter { it.length >= 2 || (it.length == 1 && it[0].isLetterOrDigit()) }
+            .distinct()
     }
 
     /**
@@ -234,11 +551,13 @@ class OcrSearchDatabase(context: Context) : SQLiteOpenHelper(
 
     companion object {
         private const val DATABASE_NAME = "pe_desk_ocr_search.db"
-        private const val DATABASE_VERSION = 1
+        private const val DATABASE_VERSION = 2
 
         private const val TABLE_INDEXED_EDITIONS = "indexed_editions"
         private const val TABLE_PAGE_TEXTS = "page_texts"
         private const val TABLE_PAGE_FTS = "page_fts"
+        private const val TABLE_PAGE_WORDS = "page_words"
+        private const val IDX_PAGE_WORDS_LOOKUP = "idx_page_words_lookup"
 
         private const val COL_DATE_KEY = "date_key"
         private const val COL_PAGE_NUMBER = "page_number"
@@ -247,5 +566,12 @@ class OcrSearchDatabase(context: Context) : SQLiteOpenHelper(
         private const val COL_PAGE_COUNT = "page_count"
         private const val COL_PDF_SIZE = "pdf_size"
         private const val COL_INDEXED_AT = "indexed_at"
+        private const val COL_IS_COMPLETE = "is_complete"
+
+        private const val COL_WORD = "word"
+        private const val COL_LEFT_NORM = "left_norm"
+        private const val COL_TOP_NORM = "top_norm"
+        private const val COL_RIGHT_NORM = "right_norm"
+        private const val COL_BOTTOM_NORM = "bottom_norm"
     }
 }

@@ -680,5 +680,9 @@ class ExampleRobolectricTest {
         assertNotNull(viewModel.uiState.value)
         assertNotNull(viewModel.ocrIndexStatus.value)
         assertNotNull(viewModel.updateCheckState.value)
+        val ocrState = viewModel.ocrModelState.value
+        assertNotNull(ocrState)
+        assertTrue(ocrState !is com.example.data.search.OcrModelState.Downloading)
+        assertTrue(!viewModel.ocrIndexStatus.value.isIndexing)
     }
 }

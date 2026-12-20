@@ -123,7 +123,10 @@ dependencies {
   implementation(libs.kotlinx.coroutines.android)
   implementation(libs.kotlinx.coroutines.core)
   // implementation(libs.logging.interceptor)
-  implementation(libs.mlkit.text.recognition)
+  // Bundled ML Kit model removed (~45 MB saved in APK); replaced with on-demand Play Services module below:
+  // implementation(libs.mlkit.text.recognition)
+  implementation(libs.play.services.mlkit.text.recognition)
+  implementation(libs.play.services.base)
   // implementation(libs.moshi.kotlin)
   implementation(libs.okhttp)
   // implementation(libs.play.services.location)

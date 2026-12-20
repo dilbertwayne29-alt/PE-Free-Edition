@@ -31,11 +31,12 @@ data class OcrIndexStatus(
 
 /**
  * Offline on-device OCR indexer for downloaded Press Enterprise PDF editions.
- * Uses Android's PdfRenderer + bundled Google ML Kit Latin Text Recognition (zero API keys,
- * zero network calls). Renders each page cleanly onto a white background, collects raw OCR blocks
- * across the entire edition first so self-corpus word checking can accurately rejoin wrapped
- * hyphenated newspaper words (including proper nouns and ALL-CAPS headlines), and persists the
- * normalized results into SQLite FTS4 in a single transaction.
+ * Uses Android's PdfRenderer + on-demand Google Play Services ML Kit Latin Text Recognition
+ * (zero API keys, no bundled model bloat).
+ *
+ * Indexes incrementally **page-by-page**: each page's normalized text and word bounding boxes
+ * are committed to SQLite FTS4 immediately after scanning so live search results appear right
+ * away, on-page highlighting works cleanly, and interrupted scans resume from the next page.
  */
 class OcrIndexer(
     private val database: OcrSearchDatabase
@@ -43,14 +44,30 @@ class OcrIndexer(
 
     /**
      * Indexes a single PDF edition page-by-page using on-device ML Kit OCR.
-     * Emits progress via [onPageProgress] (`currentPage`, `totalPages`).
+     * Skips pages already persisted for the same PDF size so interrupted scans resume instantly.
+     * Calls [onPageProgress] before scanning each page and [onPageIndexed] after committing it.
      */
     suspend fun indexEditionPdf(
         date: EditionDate,
         pdfFile: File,
-        onPageProgress: (currentPage: Int, totalPages: Int) -> Unit = { _, _ -> }
+        onPageProgress: (currentPage: Int, totalPages: Int) -> Unit = { _, _ -> },
+        onPageIndexed: (pageNumber: Int, totalPages: Int) -> Unit = { _, _ -> }
     ): Boolean = withContext(Dispatchers.IO) {
         if (!pdfFile.exists() || pdfFile.length() <= 50_000L) return@withContext false
+
+        val pdfSize = pdfFile.length()
+        val alreadyIndexedPages = database.getIndexedPagesForEdition(date.dateKey, pdfSize)
+
+        // Seed the de-hyphenation corpus from any pages already saved for this edition
+        val corpusWords = HashSet<String>()
+        if (alreadyIndexedPages.isNotEmpty()) {
+            val savedTexts = database.getSavedDisplayTextForEdition(date.dateKey)
+            for (text in savedTexts) {
+                WORD_TOKEN_REGEX.findAll(text).forEach { match ->
+                    corpusWords.add(match.value.lowercase())
+                }
+            }
+        }
 
         val recognizer = TextRecognition.getClient(TextRecognizerOptions.DEFAULT_OPTIONS)
         var pfd: ParcelFileDescriptor? = null
@@ -62,21 +79,45 @@ class OcrIndexer(
             val totalPages = renderer.pageCount
             if (totalPages <= 0) return@withContext false
 
-            val rawPagesBlocks = ArrayList<Pair<Int, Pair<Int, List<OcrBlock>>>>(totalPages)
-
             for (pageIndex in 0 until totalPages) {
                 currentCoroutineContext().ensureActive()
                 val pageNumber = pageIndex + 1
+
+                if (alreadyIndexedPages.contains(pageNumber)) {
+                    onPageProgress(pageNumber, totalPages)
+                    continue
+                }
+
                 onPageProgress(pageNumber, totalPages)
 
                 val pageBitmap = renderPageForOcr(renderer, pageIndex) ?: continue
                 try {
+                    val bmpW = pageBitmap.width.toFloat().coerceAtLeast(1f)
+                    val bmpH = pageBitmap.height.toFloat().coerceAtLeast(1f)
                     val image = InputImage.fromBitmap(pageBitmap, 0)
                     val recognized: Text = recognizer.process(image).awaitResult()
+
+                    val wordBoxes = ArrayList<OcrWordBox>()
                     val blocks = recognized.textBlocks.map { block ->
                         val rect = block.boundingBox
                         val ocrLines = block.lines.map { line ->
                             val lineRect = line.boundingBox
+                            for (element in line.elements) {
+                                val elRect = element.boundingBox ?: continue
+                                val cleanWord = NewspaperTextNormalizer.cleanForSearch(element.text)
+                                    .trim { !it.isLetterOrDigit() && it != '-' }
+                                if (cleanWord.isNotEmpty()) {
+                                    wordBoxes.add(
+                                        OcrWordBox(
+                                            word = cleanWord,
+                                            leftNorm = (elRect.left / bmpW).coerceIn(0f, 1f),
+                                            topNorm = (elRect.top / bmpH).coerceIn(0f, 1f),
+                                            rightNorm = (elRect.right / bmpW).coerceIn(0f, 1f),
+                                            bottomNorm = (elRect.bottom / bmpH).coerceIn(0f, 1f)
+                                        )
+                                    )
+                                }
+                            }
                             OcrLine(
                                 text = line.text,
                                 left = lineRect?.left ?: rect?.left ?: 0,
@@ -93,31 +134,35 @@ class OcrIndexer(
                             bottom = rect?.bottom ?: 0
                         )
                     }
-                    rawPagesBlocks.add(pageNumber to (pageBitmap.width to blocks))
+
+                    // Grow edition-wide unhyphenated word corpus incrementally as each page completes
+                    corpusWords.addAll(NewspaperTextNormalizer.buildCorpusWordSet(listOf(blocks)))
+
+                    val normalized = NewspaperTextNormalizer.normalizePage(
+                        blocks = blocks,
+                        pageWidth = pageBitmap.width,
+                        corpusWords = corpusWords
+                    )
+
+                    // Persist immediately so matches appear live and progress survives app closes
+                    database.upsertPageIndex(
+                        dateKey = date.dateKey,
+                        pdfSize = pdfSize,
+                        totalPageCount = totalPages,
+                        pageNumber = pageNumber,
+                        normalized = normalized,
+                        wordBoxes = wordBoxes
+                    )
+                    onPageIndexed(pageNumber, totalPages)
                 } finally {
                     pageBitmap.recycle()
                 }
             }
 
-            // Build edition-wide unhyphenated word corpus so ambiguous wraps like
-            // "Blooms-\nburg" or "BLOOMS-\nBURG" resolve cleanly when seen intact elsewhere.
-            val corpusWords = NewspaperTextNormalizer.buildCorpusWordSet(
-                rawPagesBlocks.map { it.second.second }
-            )
-
-            val normalizedPages = rawPagesBlocks.map { (pageNumber, widthAndBlocks) ->
-                val (pageWidth, blocks) = widthAndBlocks
-                pageNumber to NewspaperTextNormalizer.normalizePage(
-                    blocks = blocks,
-                    pageWidth = pageWidth,
-                    corpusWords = corpusWords
-                )
-            }
-
-            database.replaceEditionIndex(
+            database.markEditionIndexComplete(
                 dateKey = date.dateKey,
-                pdfSize = pdfFile.length(),
-                pages = normalizedPages
+                pdfSize = pdfSize,
+                totalPageCount = totalPages
             )
             true
         } finally {
@@ -173,5 +218,6 @@ class OcrIndexer(
 
     companion object {
         private const val OCR_TARGET_MAX_DIM_PX = 2200f
+        private val WORD_TOKEN_REGEX = Regex("""\b[A-Za-z]{4,}\b""")
     }
 }
