@@ -206,9 +206,9 @@ fun SearchResultsPanel(
                         indexStatus.isIndexing ->
                             "Indexing downloaded papers in the background — results will appear as pages finish."
                         indexedCount == 1 ->
-                            "Ready to search 1 indexed edition. Embedded PDF text works immediately, with optional OCR fallback for scanned pages."
+                            "Ready to search 1 indexed edition. Embedded PDF text works immediately, with built-in OCR fallback for scanned pages."
                         indexedCount > 1 ->
-                            "Ready to search $indexedCount indexed editions. Embedded PDF text works immediately, with optional OCR fallback for scanned pages."
+                            "Ready to search $indexedCount indexed editions. Embedded PDF text works immediately, with built-in OCR fallback for scanned pages."
                         else ->
                             "Type a word, name, or phrase to search across all downloaded editions offline."
                     }

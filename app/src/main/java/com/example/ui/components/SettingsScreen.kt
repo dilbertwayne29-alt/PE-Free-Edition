@@ -105,7 +105,7 @@ fun SettingsScreen(
     storageStats: StorageStats,
     updateCheckState: UpdateCheckState = UpdateCheckState.Idle,
     apkDownloadState: ApkDownloadState = ApkDownloadState.Idle,
-    ocrModelState: OcrModelState = OcrModelState.NotInstalled,
+    ocrModelState: OcrModelState = OcrModelState.Installed,
     ocrIndexStatus: OcrIndexStatus = OcrIndexStatus(),
     isCheckingEmbeddedText: Boolean = false,
     embeddedTextReport: PdfEmbeddedTextReport? = null,
@@ -145,11 +145,7 @@ fun SettingsScreen(
             },
             text = {
                 Text(
-                    text = if (ocrModelState is OcrModelState.Installed) {
-                        "This clears the local search database and re-indexes all downloaded PDF editions using embedded text plus OCR fallback for scanned pages. Your saved PDFs will not be deleted."
-                    } else {
-                        "This clears the local search database and immediately re-extracts embedded text from your downloaded PDF editions. Install the optional OCR model to also scan image-only pages."
-                    },
+                    text = "This clears the local search database and re-indexes all downloaded PDF editions using embedded text plus built-in OCR fallback for scanned pages. Your saved PDFs will not be deleted.",
                     fontFamily = PlusJakartaFontFamily,
                     fontSize = 14.sp
                 )

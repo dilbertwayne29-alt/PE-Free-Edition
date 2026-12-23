@@ -74,14 +74,14 @@ internal fun OcrModelSettingsCardContent(
             )
             Column(modifier = Modifier.weight(1f)) {
                 Text(
-                    text = "Hybrid search & optional OCR",
+                    text = "Hybrid search & built-in OCR",
                     fontFamily = PlusJakartaFontFamily,
                     fontWeight = FontWeight.SemiBold,
                     fontSize = 14.5.sp,
                     color = MaterialTheme.colorScheme.onSurface
                 )
                 Text(
-                    text = "Embedded PDF text is extracted automatically with zero downloads. Installing the optional OCR model upgrades only scanned or mixed pages.",
+                    text = "Embedded PDF text is extracted automatically, and OCR is bundled directly in the app for scanned or mixed pages—zero downloads required.",
                     fontFamily = PlusJakartaFontFamily,
                     fontSize = 12.5.sp,
                     lineHeight = 17.sp,
@@ -190,7 +190,7 @@ internal fun OcrModelSettingsCardContent(
                         modifier = Modifier.size(18.dp)
                     )
                     Text(
-                        text = "Installed · Ready for offline scanning & indexing",
+                        text = "Built-in · Ready offline with zero downloads",
                         fontFamily = PlusJakartaFontFamily,
                         fontSize = 12.5.sp,
                         lineHeight = 17.sp,
