@@ -102,22 +102,48 @@ jobs:
           STORE_PASSWORD: ${{ secrets.STORE_PASSWORD }}
           KEY_PASSWORD: ${{ secrets.KEY_PASSWORD }}
         run: |
-          if [ -f gradlew ] && [ -f gradle/wrapper/gradle-wrapper.jar ]; then
-            chmod +x gradlew
-            ./gradlew assembleRelease
-          else
-            gradle assembleRelease
-          fi
+          run_build() {
+            if [ -f gradlew ] && [ -f gradle/wrapper/gradle-wrapper.jar ]; then
+              chmod +x gradlew
+              ./gradlew assembleRelease --no-configuration-cache
+            else
+              gradle assembleRelease --no-configuration-cache
+            fi
+          }
+          for attempt in 1 2 3; do
+            if run_build; then
+              exit 0
+            fi
+            if [ "$attempt" -lt 3 ]; then
+              WAIT=$((attempt * 15))
+              echo "::warning::Gradle build failed (attempt $attempt/3). Retrying in ${WAIT}s in case of transient HTTP 429 rate limits..."
+              sleep "$WAIT"
+            fi
+          done
+          exit 1
 
       - name: Build debug APK (fallback)
         if: steps.signing.outputs.use_release != 'true'
         run: |
-          if [ -f gradlew ] && [ -f gradle/wrapper/gradle-wrapper.jar ]; then
-            chmod +x gradlew
-            ./gradlew assembleDebug
-          else
-            gradle assembleDebug
-          fi
+          run_build() {
+            if [ -f gradlew ] && [ -f gradle/wrapper/gradle-wrapper.jar ]; then
+              chmod +x gradlew
+              ./gradlew assembleDebug --no-configuration-cache
+            else
+              gradle assembleDebug --no-configuration-cache
+            fi
+          }
+          for attempt in 1 2 3; do
+            if run_build; then
+              exit 0
+            fi
+            if [ "$attempt" -lt 3 ]; then
+              WAIT=$((attempt * 15))
+              echo "::warning::Gradle build failed (attempt $attempt/3). Retrying in ${WAIT}s in case of transient HTTP 429 rate limits..."
+              sleep "$WAIT"
+            fi
+          done
+          exit 1
 
       - name: Package APK for release
         id: package
