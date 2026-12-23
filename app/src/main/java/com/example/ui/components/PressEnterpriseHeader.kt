@@ -77,14 +77,6 @@ import com.example.ui.theme.PlayfairFontFamily
 import com.example.ui.theme.PlusJakartaFontFamily
 import kotlinx.coroutines.delay
 
-object EditorialBarDimensions {
-    val TopContentHeight = 52.dp
-    val TopDividerThickness = 1.dp
-    val TopAccentThickness = 2.dp
-    val BottomDividerThickness = 1.dp
-    val BottomContentHeight = 56.dp
-}
-
 @Composable
 fun PressEnterpriseHeader(
     currentDate: EditionDate,

@@ -103,6 +103,12 @@ object NewspaperTextNormalizer {
     /** Simple word extractor for self-corpus dictionary. */
     private val WORD_TOKEN_REGEX = Regex("""\b[A-Za-z]{4,}\b""")
 
+    /** Compiled shared whitespace and dash normalization regexes. */
+    private val HORIZONTAL_SPACES_REGEX = Regex("[ \\t]+")
+    private val PARAGRAPH_GAP_REGEX = Regex(" ?\\n\\n ?")
+    private val UNICODE_DASHES_REGEX = Regex("[\\u00AD\\u2010\\u2011\\u2012\\u2013\\u2014\\u2015\\u2212]")
+    private val WHITESPACE_REGEX = Regex("\\s+")
+
     /** Cleans Unicode ligatures, smart quotes, non-breaking spaces, and zero-width characters. */
     fun cleanUnicodeArtifacts(raw: String): String {
         if (raw.isEmpty()) return ""
@@ -131,19 +137,18 @@ object NewspaperTextNormalizer {
      * how the word normally appears unhyphenated elsewhere in the paper.
      */
     fun buildCorpusWordSet(allPagesBlocks: List<List<OcrBlock>>): Set<String> {
-        val counts = HashMap<String, Int>()
+        val words = HashSet<String>()
         for (pageBlocks in allPagesBlocks) {
             for (block in pageBlocks) {
                 for (line in block.lines) {
                     val cleaned = cleanUnicodeArtifacts(line.text)
                     WORD_TOKEN_REGEX.findAll(cleaned).forEach { match ->
-                        val word = match.value.lowercase()
-                        counts[word] = (counts[word] ?: 0) + 1
+                        words.add(match.value.lowercase())
                     }
                 }
             }
         }
-        return counts.keys
+        return words
     }
 
     /**
@@ -301,7 +306,7 @@ object NewspaperTextNormalizer {
         val sortedLines = block.lines
             .mapNotNull { line ->
                 val cleaned = cleanUnicodeArtifacts(line.text)
-                    .replace(Regex("[ \\t]+"), " ")
+                    .replace(HORIZONTAL_SPACES_REGEX, " ")
                     .trim()
                 if (cleaned.isEmpty()) null else line.copy(text = cleaned)
             }
@@ -405,8 +410,8 @@ object NewspaperTextNormalizer {
         }
 
         return sb.toString()
-            .replace(Regex("[ \\t]+"), " ")
-            .replace(Regex(" ?\\n\\n ?"), "\n\n")
+            .replace(HORIZONTAL_SPACES_REGEX, " ")
+            .replace(PARAGRAPH_GAP_REGEX, "\n\n")
             .trim()
     }
 
@@ -521,8 +526,8 @@ object NewspaperTextNormalizer {
     fun cleanForSearch(text: String): String {
         return cleanUnicodeArtifacts(text)
             .lowercase()
-            .replace(Regex("[\\u00AD\\u2010\\u2011\\u2012\\u2013\\u2014\\u2015\\u2212]"), "-")
-            .replace(Regex("\\s+"), " ")
+            .replace(UNICODE_DASHES_REGEX, "-")
+            .replace(WHITESPACE_REGEX, " ")
             .trim()
     }
 
@@ -536,12 +541,12 @@ object NewspaperTextNormalizer {
     fun buildFtsMatchQuery(rawQuery: String): String? {
         val cleaned = cleanUnicodeArtifacts(rawQuery)
             .lowercase()
-            .replace(Regex("[\\u00AD\\u2010\\u2011\\u2012\\u2013\\u2014\\u2015\\u2212]"), "-")
+            .replace(UNICODE_DASHES_REGEX, "-")
             .trim()
         if (cleaned.isEmpty()) return null
 
         val rawTokens = cleaned
-            .split(Regex("\\s+"))
+            .split(WHITESPACE_REGEX)
             .map { it.trim { ch -> !ch.isLetterOrDigit() && ch != '-' && ch != '\'' } }
             .filter { it.isNotEmpty() }
 
@@ -588,7 +593,7 @@ object NewspaperTextNormalizer {
             return TextSnippet("", emptyList(), 0)
         }
 
-        val cleanedDisplay = displayText.replace(Regex("\\s+"), " ").trim()
+        val cleanedDisplay = displayText.replace(WHITESPACE_REGEX, " ").trim()
         val queryTerms = extractSearchTerms(rawQuery)
         if (queryTerms.isEmpty()) {
             val end = minOf(maxChars, cleanedDisplay.length)
@@ -662,10 +667,10 @@ object NewspaperTextNormalizer {
     private fun extractSearchTerms(rawQuery: String): List<String> {
         val cleaned = cleanUnicodeArtifacts(rawQuery)
             .lowercase()
-            .replace(Regex("[\\u00AD\\u2010\\u2011\\u2012\\u2013\\u2014\\u2015\\u2212]"), "-")
+            .replace(UNICODE_DASHES_REGEX, "-")
             .trim()
         return cleaned
-            .split(Regex("\\s+"))
+            .split(WHITESPACE_REGEX)
             .map { it.trim { ch -> !ch.isLetterOrDigit() && ch != '-' } }
             .filter { it.length >= 2 || (it.length == 1 && it[0].isLetterOrDigit()) }
             .distinct()

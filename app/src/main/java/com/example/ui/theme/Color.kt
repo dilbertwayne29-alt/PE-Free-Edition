@@ -33,3 +33,10 @@ val StarBlue = Color(0xFF0088CE)
 val StarRed = Color(0xFFE30613)
 val StarYellow = Color(0xFFFFD100)
 val StarGreen = Color(0xFF009E60)
+
+// Reader search highlights & calendar downloaded indicators
+val SearchHighlightFill = Color(0xFFFFD54F)
+val SearchHighlightBorder = Color(0xFFF59E0B)
+val CachedGreenInk = Color(0xFF14532D)
+val CachedGreenFill = Color(0xFF86EFAC)
+

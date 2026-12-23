@@ -7,6 +7,7 @@ import android.net.Uri
 import android.os.Build
 import androidx.core.content.FileProvider
 import com.example.BuildConfig
+import com.example.data.model.FormatUtils
 import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.ensureActive
@@ -17,7 +18,6 @@ import org.json.JSONObject
 import java.io.File
 import java.io.FileOutputStream
 import java.text.SimpleDateFormat
-import java.util.Date
 import java.util.Locale
 import java.util.TimeZone
 import java.util.concurrent.TimeUnit
@@ -36,7 +36,7 @@ data class GitHubReleaseInfo(
 ) {
     fun formatPublishedDate(): String? {
         val millis = publishedAtMillis ?: return null
-        return SimpleDateFormat("MMM d, yyyy 'at' h:mm a", Locale.US).format(Date(millis))
+        return FormatUtils.formatTimestamp(millis)
     }
 
     fun formatApkSize(): String? {

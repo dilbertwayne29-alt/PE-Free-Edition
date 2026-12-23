@@ -91,11 +91,11 @@ class MainActivity : ComponentActivity() {
     override fun onCreate(savedInstanceState: Bundle?) {
         super.onCreate(savedInstanceState)
         enableEdgeToEdge(
-            statusBarStyle = SystemBarStyle.light(
+            statusBarStyle = SystemBarStyle.auto(
                 AndroidColor.TRANSPARENT,
                 AndroidColor.TRANSPARENT
             ),
-            navigationBarStyle = SystemBarStyle.light(
+            navigationBarStyle = SystemBarStyle.auto(
                 AndroidColor.TRANSPARENT,
                 AndroidColor.TRANSPARENT
             )
@@ -771,6 +771,7 @@ fun PEDeskApp(viewModel: NewspaperViewModel) {
                 updateCheckState = updateCheckState,
                 apkDownloadState = apkDownloadState,
                 ocrModelState = ocrModelState,
+                ocrIndexStatus = ocrIndexStatus,
                 isCheckingEmbeddedText = isCheckingEmbeddedText,
                 embeddedTextReport = embeddedTextReport,
                 onSelectThemeMode = { mode -> viewModel.setThemeMode(mode) },
@@ -782,6 +783,7 @@ fun PEDeskApp(viewModel: NewspaperViewModel) {
                 onResetDownloadFolder = { viewModel.resetDownloadFolderToDefault() },
                 onClearTemporaryCache = { viewModel.clearTemporaryCache() },
                 onDownloadOcrModel = { viewModel.downloadOcrModel() },
+                onRebuildSearchIndex = { viewModel.rebuildSearchIndex() },
                 onCheckEmbeddedText = { viewModel.checkDownloadedPdfsForEmbeddedText() },
                 onGitHubRepoChange = { repo -> viewModel.setGitHubRepo(repo) },
                 onCheckForUpdates = { repo -> viewModel.checkForGitHubUpdates(repo) },

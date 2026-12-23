@@ -15,9 +15,9 @@ import com.example.data.model.EditionDate
 import com.example.data.model.EditionInfo
 import com.example.data.prefs.AppPreferences
 import com.example.data.prefs.UserSettings
+import com.example.data.storage.PdfPageRenderCache
 import com.example.data.storage.PdfStorageManager
 import com.example.data.storage.StorageStats
-import com.example.ui.components.PdfPageRenderCache
 import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.Job
@@ -71,6 +71,7 @@ class NewspaperRepository(private val context: Context) {
 
     fun getStorageStats(): StorageStats = pdfStorageManager.computeStorageStats(userPreferences.loadSettings())
 
+    @OptIn(coil.annotation.ExperimentalCoilApi::class)
     suspend fun clearTemporaryCache(activeDownloadDateKeys: Set<String> = emptySet()): StorageStats = withContext(Dispatchers.IO) {
         PdfPageRenderCache.clear()
         val protectedNames = activeDownloadDateKeys.map { "PE-$it.tmp" }.toSet()

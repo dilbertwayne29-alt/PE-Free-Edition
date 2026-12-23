@@ -288,6 +288,29 @@ class OcrSearchDatabase(context: Context) : SQLiteOpenHelper(
         )
     }
 
+    fun getIndexedEditionCount(): Int {
+        return readableDatabase.rawQuery(
+            "SELECT COUNT(*) FROM $TABLE_INDEXED_EDITIONS WHERE $COL_IS_COMPLETE = 1",
+            null
+        ).use { cursor ->
+            if (cursor.moveToFirst()) cursor.getInt(0) else 0
+        }
+    }
+
+    fun clearAllIndex() {
+        val db = writableDatabase
+        db.beginTransaction()
+        try {
+            db.delete(TABLE_PAGE_WORDS, null, null)
+            db.delete(TABLE_PAGE_FTS, null, null)
+            db.delete(TABLE_PAGE_TEXTS, null, null)
+            db.delete(TABLE_INDEXED_EDITIONS, null, null)
+            db.setTransactionSuccessful()
+        } finally {
+            db.endTransaction()
+        }
+    }
+
     fun clearEditionIndex(dateKey: String) {
         val db = writableDatabase
         db.beginTransaction()
@@ -380,10 +403,20 @@ class OcrSearchDatabase(context: Context) : SQLiteOpenHelper(
         }
     }
 
+    private data class LogicalWordToken(
+        val text: String,
+        val rects: List<NormalizedHighlightRect>
+    )
+
+    private fun tokenMatchesTerm(tokenText: String, term: String, allowPrefix: Boolean): Boolean {
+        return tokenText == term || (allowPrefix && term.length >= 3 && tokenText.startsWith(term))
+    }
+
     /**
-     * Returns normalized (0f..1f) highlight rectangles for all words on [dateKey] / [pageNumber]
+     * Returns normalized (0f..1f) highlight rectangles for words on [dateKey] / [pageNumber]
      * matching [rawQuery]. Handles exact matches, prefix matches, hyphenated compounds, and
-     * words split across a line wrap (e.g. "blooms-" + "burg").
+     * words split across a line wrap (e.g. "blooms-" + "burg"). For multi-word queries,
+     * prefers contiguous phrase matches when present and falls back to individual term matches.
      */
     fun getHighlightRects(
         dateKey: String,
@@ -416,53 +449,70 @@ class OcrSearchDatabase(context: Context) : SQLiteOpenHelper(
         }
         if (words.isEmpty()) return emptyList()
 
-        val rects = ArrayList<NormalizedHighlightRect>()
-        for (i in words.indices) {
-            val box = words[i]
-            val cleanedWord = box.word.filter { it.isLetterOrDigit() }
-            if (cleanedWord.isEmpty()) continue
-
-            var matchedSingle = false
-            for (term in terms) {
-                if (cleanedWord == term || (term.length >= 3 && cleanedWord.startsWith(term))) {
-                    rects.add(
-                        NormalizedHighlightRect(
-                            left = box.leftNorm,
-                            top = box.topNorm,
-                            right = box.rightNorm,
-                            bottom = box.bottomNorm
-                        )
+        // Build logical word sequence, merging wrapped hyphenated pairs ("blooms-" + "burg")
+        // while keeping both bounding boxes attached to the logical token.
+        val tokens = ArrayList<LogicalWordToken>(words.size)
+        var idx = 0
+        while (idx < words.size) {
+            val box = words[idx]
+            val cleaned = box.word.filter { it.isLetterOrDigit() }
+            if (cleaned.isEmpty()) {
+                idx++
+                continue
+            }
+            val rect = NormalizedHighlightRect(box.leftNorm, box.topNorm, box.rightNorm, box.bottomNorm)
+            if (idx + 1 < words.size && box.word.endsWith("-")) {
+                val nextBox = words[idx + 1]
+                val nextCleaned = nextBox.word.filter { it.isLetterOrDigit() }
+                if (nextCleaned.isNotEmpty()) {
+                    val nextRect = NormalizedHighlightRect(
+                        nextBox.leftNorm,
+                        nextBox.topNorm,
+                        nextBox.rightNorm,
+                        nextBox.bottomNorm
                     )
-                    matchedSingle = true
-                    break
+                    tokens.add(LogicalWordToken(cleaned + nextCleaned, listOf(rect, nextRect)))
+                    idx += 2
+                    continue
                 }
             }
+            tokens.add(LogicalWordToken(cleaned, listOf(rect)))
+            idx++
+        }
+        if (tokens.isEmpty()) return emptyList()
 
-            // Check wrapped hyphenated word split across two consecutive word boxes (e.g. "blooms-" + "burg")
-            if (!matchedSingle && i + 1 < words.size && box.word.endsWith("-")) {
-                val nextBox = words[i + 1]
-                val merged = cleanedWord + nextBox.word.filter { it.isLetterOrDigit() }
-                if (merged.isNotEmpty() && terms.any { term ->
-                        merged == term || (term.length >= 3 && merged.startsWith(term))
+        // For multi-word queries, prefer contiguous adjacent phrase matches first.
+        if (terms.size >= 2) {
+            val phraseRects = ArrayList<NormalizedHighlightRect>()
+            var i = 0
+            while (i <= tokens.size - terms.size) {
+                var allMatched = true
+                for (j in terms.indices) {
+                    val isLastTerm = j == terms.lastIndex
+                    if (!tokenMatchesTerm(tokens[i + j].text, terms[j], allowPrefix = isLastTerm)) {
+                        allMatched = false
+                        break
                     }
-                ) {
-                    rects.add(
-                        NormalizedHighlightRect(
-                            left = box.leftNorm,
-                            top = box.topNorm,
-                            right = box.rightNorm,
-                            bottom = box.bottomNorm
-                        )
-                    )
-                    rects.add(
-                        NormalizedHighlightRect(
-                            left = nextBox.leftNorm,
-                            top = nextBox.topNorm,
-                            right = nextBox.rightNorm,
-                            bottom = nextBox.bottomNorm
-                        )
-                    )
                 }
+                if (allMatched) {
+                    for (j in terms.indices) {
+                        phraseRects.addAll(tokens[i + j].rects)
+                    }
+                    i += terms.size
+                } else {
+                    i++
+                }
+            }
+            if (phraseRects.isNotEmpty()) {
+                return phraseRects
+            }
+        }
+
+        // Single-word query (or multi-word fallback when words appear non-adjacently on the page)
+        val rects = ArrayList<NormalizedHighlightRect>()
+        for (token in tokens) {
+            if (terms.any { term -> tokenMatchesTerm(token.text, term, allowPrefix = true) }) {
+                rects.addAll(token.rects)
             }
         }
         return rects
@@ -470,10 +520,9 @@ class OcrSearchDatabase(context: Context) : SQLiteOpenHelper(
 
     private fun extractNormalizedTerms(rawQuery: String): List<String> {
         return NewspaperTextNormalizer.cleanForSearch(rawQuery)
-            .split(Regex("[\\s-]+"))
+            .split(QUERY_TERM_SPLIT_REGEX)
             .map { token -> token.filter { it.isLetterOrDigit() } }
             .filter { it.length >= 2 || (it.length == 1 && it[0].isLetterOrDigit()) }
-            .distinct()
     }
 
     /**
@@ -484,7 +533,8 @@ class OcrSearchDatabase(context: Context) : SQLiteOpenHelper(
         val trimmed = rawQuery.trim()
         if (trimmed.isEmpty()) return emptyList()
 
-        val ftsQuery = NewspaperTextNormalizer.buildFtsMatchQuery(trimmed)
+        val hasLiteralWildcard = trimmed.contains('%') || trimmed.contains('_')
+        val ftsQuery = if (hasLiteralWildcard) null else NewspaperTextNormalizer.buildFtsMatchQuery(trimmed)
         val rows = LinkedHashMap<Pair<String, Int>, String>()
 
         if (ftsQuery != null) {
@@ -511,15 +561,21 @@ class OcrSearchDatabase(context: Context) : SQLiteOpenHelper(
             }
         }
 
-        if (rows.size < limit && trimmed.length >= 2) {
+        val hasSpecialPunctuation = trimmed.any { !it.isLetterOrDigit() && !it.isWhitespace() && it != '-' && it != '\'' }
+        val shouldRunLikeFallback = rows.size < limit &&
+            trimmed.length >= 2 &&
+            (ftsQuery == null || rows.isEmpty() || hasSpecialPunctuation)
+
+        if (shouldRunLikeFallback) {
             val cleanedLike = NewspaperTextNormalizer.cleanForSearch(trimmed)
-            val likeArg = "%${cleanedLike.replace("-", "%")}%"
+            val escapedLike = escapeSqlLikePattern(cleanedLike)
+            val likeArg = "%$escapedLike%"
             val remaining = (limit - rows.size).coerceAtLeast(1)
             readableDatabase.rawQuery(
                 """
                 SELECT $COL_DATE_KEY, $COL_PAGE_NUMBER, $COL_DISPLAY_TEXT
                 FROM $TABLE_PAGE_TEXTS
-                WHERE $COL_SEARCH_TEXT LIKE ?
+                WHERE $COL_SEARCH_TEXT LIKE ? ESCAPE '\'
                 ORDER BY $COL_DATE_KEY DESC, $COL_PAGE_NUMBER ASC
                 LIMIT ?
                 """.trimIndent(),
@@ -573,5 +629,14 @@ class OcrSearchDatabase(context: Context) : SQLiteOpenHelper(
         private const val COL_TOP_NORM = "top_norm"
         private const val COL_RIGHT_NORM = "right_norm"
         private const val COL_BOTTOM_NORM = "bottom_norm"
+
+        private val QUERY_TERM_SPLIT_REGEX = Regex("[\\s-]+")
+
+        private fun escapeSqlLikePattern(raw: String): String {
+            return raw
+                .replace("\\", "\\\\")
+                .replace("%", "\\%")
+                .replace("_", "\\_")
+        }
     }
 }

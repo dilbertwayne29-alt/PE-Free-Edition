@@ -1,4 +1,4 @@
-package com.example.ui.components
+package com.example.data.storage
 
 import android.graphics.Bitmap
 import android.graphics.pdf.PdfRenderer

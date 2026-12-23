@@ -4,6 +4,8 @@ on:
   push:
     branches:
       - main
+    tags:
+      - 'v*'
   workflow_dispatch:
 
 permissions:
@@ -36,7 +38,50 @@ jobs:
             { yes || true; } | "$SDKMANAGER" --licenses > /dev/null
           fi
 
+      - name: Determine release signing mode
+        id: signing
+        env:
+          KEYSTORE_BASE64: ${{ secrets.KEYSTORE_BASE64 }}
+          STORE_PASSWORD: ${{ secrets.STORE_PASSWORD }}
+          KEY_PASSWORD: ${{ secrets.KEY_PASSWORD }}
+          REF_TYPE: ${{ github.ref_type }}
+          REF_NAME: ${{ github.ref_name }}
+        run: |
+          if [ "$REF_TYPE" = "tag" ]; then
+            echo "release_tag=$REF_NAME" >> "$GITHUB_OUTPUT"
+            echo "release_name=PE Desk $REF_NAME" >> "$GITHUB_OUTPUT"
+            echo "apk_filename=PE-Desk-$REF_NAME.apk" >> "$GITHUB_OUTPUT"
+            echo "make_latest=true" >> "$GITHUB_OUTPUT"
+          else
+            echo "release_tag=latest" >> "$GITHUB_OUTPUT"
+            echo "release_name=Latest Build" >> "$GITHUB_OUTPUT"
+            echo "apk_filename=PE-Desk-latest.apk" >> "$GITHUB_OUTPUT"
+            echo "make_latest=true" >> "$GITHUB_OUTPUT"
+          fi
+
+          if [ -n "$KEYSTORE_BASE64" ] && [ -n "$STORE_PASSWORD" ] && [ -n "$KEY_PASSWORD" ]; then
+            echo "mode=release" >> "$GITHUB_OUTPUT"
+            echo "use_release=true" >> "$GITHUB_OUTPUT"
+            echo "::notice::Signing secrets found — building minified signed RELEASE APK."
+          else
+            echo "mode=debug" >> "$GITHUB_OUTPUT"
+            echo "use_release=false" >> "$GITHUB_OUTPUT"
+            echo "::notice::KEYSTORE_BASE64, STORE_PASSWORD, or KEY_PASSWORD secret not set — falling back to DEBUG APK."
+          fi
+
+      - name: Prepare release upload keystore
+        if: steps.signing.outputs.use_release == 'true'
+        env:
+          KEYSTORE_BASE64: ${{ secrets.KEYSTORE_BASE64 }}
+        run: |
+          printf '%s' "$KEYSTORE_BASE64" | tr -d '[:space:]' | base64 --decode > my-upload-key.jks
+          if [ ! -s my-upload-key.jks ]; then
+            echo "Decoded my-upload-key.jks is empty. Check the KEYSTORE_BASE64 secret."
+            exit 1
+          fi
+
       - name: Ensure debug keystore exists
+        if: steps.signing.outputs.use_release != 'true'
         run: |
           if [ -f debug.keystore.base64 ]; then
             base64 --decode debug.keystore.base64 > debug.keystore
@@ -50,7 +95,22 @@ jobs:
               -dname "CN=Android Debug,O=Android,C=US"
           fi
 
-      - name: Grant execute permission for gradlew and build debug APK
+      - name: Build signed release APK
+        if: steps.signing.outputs.use_release == 'true'
+        env:
+          KEYSTORE_PATH: ${{ github.workspace }}/my-upload-key.jks
+          STORE_PASSWORD: ${{ secrets.STORE_PASSWORD }}
+          KEY_PASSWORD: ${{ secrets.KEY_PASSWORD }}
+        run: |
+          if [ -f gradlew ] && [ -f gradle/wrapper/gradle-wrapper.jar ]; then
+            chmod +x gradlew
+            ./gradlew assembleRelease
+          else
+            gradle assembleRelease
+          fi
+
+      - name: Build debug APK (fallback)
+        if: steps.signing.outputs.use_release != 'true'
         run: |
           if [ -f gradlew ] && [ -f gradle/wrapper/gradle-wrapper.jar ]; then
             chmod +x gradlew
@@ -59,28 +119,49 @@ jobs:
             gradle assembleDebug
           fi
 
-      - name: Rename debug APK
+      - name: Package APK for release
+        id: package
+        env:
+          BUILD_MODE: ${{ steps.signing.outputs.mode }}
+          APK_FILENAME: ${{ steps.signing.outputs.apk_filename }}
         run: |
-          APK_PATH=$(find app/build/outputs/apk/debug -maxdepth 1 -name '*.apk' ! -name 'PE-Desk-latest.apk' | head -n 1)
+          APK_DIR="app/build/outputs/apk/$BUILD_MODE"
+          APK_PATH=$(find "$APK_DIR" -maxdepth 1 -name '*.apk' ! -name "$APK_FILENAME" | head -n 1)
           if [ -z "$APK_PATH" ]; then
-            echo "No built debug APK found in app/build/outputs/apk/debug/"
+            echo "No built $BUILD_MODE APK found in $APK_DIR/"
             exit 1
           fi
-          mv "$APK_PATH" app/build/outputs/apk/debug/PE-Desk-latest.apk
+          TARGET_PATH="$APK_DIR/$APK_FILENAME"
+          mv "$APK_PATH" "$TARGET_PATH"
+          echo "apk_path=$TARGET_PATH" >> "$GITHUB_OUTPUT"
+          ls -lh "$TARGET_PATH"
 
-      - name: Publish rolling GitHub Release
+      - name: Publish GitHub Release
         uses: softprops/action-gh-release@v3
         with:
-          tag_name: latest
-          name: Latest Build
-          files: app/build/outputs/apk/debug/PE-Desk-latest.apk
+          tag_name: ${{ steps.signing.outputs.release_tag }}
+          name: ${{ steps.signing.outputs.release_name }}
+          files: ${{ steps.package.outputs.apk_path }}
           fail_on_unmatched_files: true
-          make_latest: true
+          make_latest: ${{ steps.signing.outputs.make_latest }}
 
       - name: Upload APK artifact backup
         uses: actions/upload-artifact@v7
         with:
-          name: PE-Desk-latest
-          path: app/build/outputs/apk/debug/PE-Desk-latest.apk
+          name: PE-Desk-${{ steps.signing.outputs.mode }}-${{ steps.signing.outputs.release_tag }}
+          path: ${{ steps.package.outputs.apk_path }}
           retention-days: 7
           archive: false
+
+      - name: Upload R8 mapping file
+        if: steps.signing.outputs.use_release == 'true'
+        uses: actions/upload-artifact@v7
+        with:
+          name: PE-Desk-r8-mapping-${{ steps.signing.outputs.release_tag }}
+          path: app/build/outputs/mapping/release/mapping.txt
+          retention-days: 30
+          if-no-files-found: warn
+
+      - name: Clean up release keystore
+        if: always() && steps.signing.outputs.use_release == 'true'
+        run: rm -f my-upload-key.jks

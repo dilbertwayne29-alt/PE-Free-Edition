@@ -55,14 +55,12 @@ import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
 import androidx.compose.ui.window.Dialog
 import com.example.data.model.EditionDate
+import com.example.data.model.FormatUtils
+import com.example.ui.theme.CachedGreenFill
+import com.example.ui.theme.CachedGreenInk
 import com.example.ui.theme.PlayfairFontFamily
 import com.example.ui.theme.PlusJakartaFontFamily
-import java.text.SimpleDateFormat
 import java.util.Calendar
-import java.util.Locale
-
-private val CachedGreenInk = Color(0xFF14532D)
-private val CachedGreenFill = Color(0xFF86EFAC)
 
 private enum class DatePickerViewMode {
     DayGrid,
@@ -139,7 +137,7 @@ fun DatePickerModal(
             set(Calendar.MONTH, displayedMonth - 1)
             set(Calendar.DAY_OF_MONTH, 1)
         }
-        SimpleDateFormat("MMMM yyyy", Locale.US).format(cal.time)
+        FormatUtils.formatMonthYear(cal.time)
     }
 
     Dialog(onDismissRequest = onDismiss) {

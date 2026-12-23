@@ -32,37 +32,25 @@ import androidx.compose.foundation.selection.toggleable
 import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.foundation.verticalScroll
-import androidx.compose.foundation.text.KeyboardActions
-import androidx.compose.foundation.text.KeyboardOptions
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.automirrored.filled.ArrowBack
-import androidx.compose.material.icons.automirrored.outlined.OpenInNew
 import androidx.compose.material.icons.outlined.BookmarkBorder
 import androidx.compose.material.icons.outlined.BrightnessAuto
-import androidx.compose.material.icons.outlined.CheckCircle
 import androidx.compose.material.icons.outlined.CleaningServices
 import androidx.compose.material.icons.outlined.DarkMode
-import androidx.compose.material.icons.outlined.Download
-import androidx.compose.material.icons.outlined.ErrorOutline
 import androidx.compose.material.icons.outlined.FolderOpen
 import androidx.compose.material.icons.outlined.Info
 import androidx.compose.material.icons.outlined.LightMode
-import androidx.compose.material.icons.outlined.Refresh
 import androidx.compose.material.icons.outlined.RestartAlt
-import androidx.compose.material.icons.outlined.SystemUpdate
 import androidx.compose.material.icons.outlined.Wifi
 import androidx.compose.material3.AlertDialog
 import androidx.compose.material3.Button
 import androidx.compose.material3.ButtonDefaults
-import androidx.compose.material3.CircularProgressIndicator
 import androidx.compose.material3.HorizontalDivider
 import androidx.compose.material3.Icon
 import androidx.compose.material3.IconButton
-import androidx.compose.material3.LinearProgressIndicator
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.OutlinedButton
-import androidx.compose.material3.OutlinedTextField
-import androidx.compose.material3.OutlinedTextFieldDefaults
 import androidx.compose.material3.Surface
 import androidx.compose.material3.Text
 import androidx.compose.material3.TextButton
@@ -85,22 +73,20 @@ import androidx.compose.ui.semantics.Role
 import androidx.compose.ui.semantics.contentDescription
 import androidx.compose.ui.semantics.semantics
 import androidx.compose.ui.text.font.FontWeight
-import androidx.compose.ui.text.input.ImeAction
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
 import com.example.BuildConfig
+import com.example.data.model.FormatUtils
 import com.example.data.prefs.AppThemeMode
 import com.example.data.prefs.UserSettings
+import com.example.data.search.OcrIndexStatus
 import com.example.data.search.OcrModelState
-import com.example.data.storage.EmbeddedTextVerdict
 import com.example.data.storage.PdfEmbeddedTextReport
 import com.example.data.storage.StorageStats
 import com.example.data.update.ApkDownloadState
 import com.example.data.update.GitHubReleaseInfo
-import com.example.data.update.GitHubUpdateChecker
 import com.example.data.update.UpdateCheckState
-import java.io.File
 import com.example.ui.theme.DarkHeaderCharcoal
 import com.example.ui.theme.InkBlack
 import com.example.ui.theme.LocalIsDarkTheme
@@ -111,7 +97,7 @@ import com.example.ui.theme.StarBlue
 import com.example.ui.theme.StarGreen
 import com.example.ui.theme.StarRed
 import com.example.ui.theme.StarYellow
-import java.util.Locale
+import java.io.File
 
 @Composable
 fun SettingsScreen(
@@ -120,6 +106,7 @@ fun SettingsScreen(
     updateCheckState: UpdateCheckState = UpdateCheckState.Idle,
     apkDownloadState: ApkDownloadState = ApkDownloadState.Idle,
     ocrModelState: OcrModelState = OcrModelState.NotInstalled,
+    ocrIndexStatus: OcrIndexStatus = OcrIndexStatus(),
     isCheckingEmbeddedText: Boolean = false,
     embeddedTextReport: PdfEmbeddedTextReport? = null,
     onSelectThemeMode: (AppThemeMode) -> Unit,
@@ -129,6 +116,7 @@ fun SettingsScreen(
     onResetDownloadFolder: () -> Unit,
     onClearTemporaryCache: () -> Unit,
     onDownloadOcrModel: () -> Unit = {},
+    onRebuildSearchIndex: () -> Unit = {},
     onCheckEmbeddedText: () -> Unit = {},
     onGitHubRepoChange: (String) -> Unit = {},
     onCheckForUpdates: (String) -> Unit = {},
@@ -141,8 +129,56 @@ fun SettingsScreen(
     modifier: Modifier = Modifier
 ) {
     var showClearCacheConfirm by remember { mutableStateOf(false) }
+    var showRebuildIndexConfirm by remember { mutableStateOf(false) }
     val isDarkTheme = LocalIsDarkTheme.current
     val accentColor = if (isDarkTheme) NewsprintCream else MaterialTheme.colorScheme.primary
+
+    if (showRebuildIndexConfirm) {
+        AlertDialog(
+            onDismissRequest = { showRebuildIndexConfirm = false },
+            title = {
+                Text(
+                    text = "Rebuild search index?",
+                    fontFamily = PlayfairFontFamily,
+                    fontWeight = FontWeight.Bold
+                )
+            },
+            text = {
+                Text(
+                    text = if (ocrModelState is OcrModelState.Installed) {
+                        "This clears the local search text database and re-scans your downloaded PDF editions so every page has fresh text and highlight boxes. Your saved PDFs will not be deleted."
+                    } else {
+                        "This clears the local search text database. Install the OCR model to scan and re-index your downloaded editions."
+                    },
+                    fontFamily = PlusJakartaFontFamily,
+                    fontSize = 14.sp
+                )
+            },
+            confirmButton = {
+                TextButton(
+                    onClick = {
+                        showRebuildIndexConfirm = false
+                        onRebuildSearchIndex()
+                    },
+                    colors = ButtonDefaults.textButtonColors(contentColor = accentColor),
+                    modifier = Modifier.testTag("settings_confirm_rebuild_ocr_btn")
+                ) {
+                    Text(
+                        text = if (ocrModelState is OcrModelState.Installed) "Rebuild" else "Clear Index",
+                        fontWeight = FontWeight.SemiBold
+                    )
+                }
+            },
+            dismissButton = {
+                TextButton(
+                    onClick = { showRebuildIndexConfirm = false },
+                    colors = ButtonDefaults.textButtonColors(contentColor = accentColor)
+                ) {
+                    Text("Cancel")
+                }
+            }
+        )
+    }
 
     if (showClearCacheConfirm) {
         AlertDialog(
@@ -417,7 +453,7 @@ fun SettingsScreen(
                                     "${storageStats.savedEditionCount} editions saved"
                                 }
                                 Text(
-                                    text = "$editionLabel · ${formatBytesReadable(storageStats.tempCacheBytes)} temp cache",
+                                    text = "$editionLabel · ${FormatUtils.formatBytesReadable(storageStats.tempCacheBytes)} temp cache",
                                     fontFamily = PlusJakartaFontFamily,
                                     fontSize = 12.5.sp,
                                     color = MaterialTheme.colorScheme.onSurfaceVariant
@@ -478,10 +514,12 @@ fun SettingsScreen(
                 SettingsSectionBlock(title = "OFFLINE SEARCH (OCR)") {
                     OcrModelSettingsCardContent(
                         ocrModelState = ocrModelState,
+                        ocrIndexStatus = ocrIndexStatus,
                         isCheckingEmbeddedText = isCheckingEmbeddedText,
                         embeddedTextReport = embeddedTextReport,
                         accentColor = accentColor,
                         onDownloadOcrModel = onDownloadOcrModel,
+                        onRebuildSearchIndex = { showRebuildIndexConfirm = true },
                         onCheckEmbeddedText = onCheckEmbeddedText
                     )
                 }
@@ -502,7 +540,7 @@ fun SettingsScreen(
                     )
                 }
 
-                // 5. ABOUT
+                // 6. ABOUT
                 SettingsSectionBlock(title = "ABOUT") {
                     Column(
                         modifier = Modifier
@@ -574,798 +612,6 @@ fun SettingsScreen(
                             color = MaterialTheme.colorScheme.onSurfaceVariant
                         )
                     }
-                }
-            }
-        }
-    }
-}
-
-@Composable
-private fun GitHubUpdatesCardContent(
-    savedRepo: String,
-    updateCheckState: UpdateCheckState,
-    apkDownloadState: ApkDownloadState,
-    accentColor: Color,
-    onRepoChange: (String) -> Unit,
-    onCheckForUpdates: (String) -> Unit,
-    onDownloadAndInstallUpdate: (GitHubReleaseInfo) -> Unit,
-    onCancelUpdateDownload: () -> Unit,
-    onInstallDownloadedApk: (File) -> Unit,
-    onOpenExternalUrl: (String) -> Unit
-) {
-    var repoText by remember(savedRepo) { mutableStateOf(savedRepo) }
-    val isChecking = updateCheckState is UpdateCheckState.Checking
-    val repoUrl = remember(repoText) { GitHubUpdateChecker.buildRepositoryUrl(repoText) }
-    val buttonBorderColor = MaterialTheme.colorScheme.onPrimaryContainer
-
-    Column(
-        modifier = Modifier
-            .fillMaxWidth()
-            .padding(16.dp),
-        verticalArrangement = Arrangement.spacedBy(12.dp)
-    ) {
-        Row(
-            modifier = Modifier.fillMaxWidth(),
-            verticalAlignment = Alignment.CenterVertically,
-            horizontalArrangement = Arrangement.spacedBy(12.dp)
-        ) {
-            Icon(
-                imageVector = Icons.Outlined.SystemUpdate,
-                contentDescription = null,
-                tint = accentColor,
-                modifier = Modifier.size(20.dp)
-            )
-            Column(modifier = Modifier.weight(1f)) {
-                Text(
-                    text = "GitHub app updates",
-                    fontFamily = PlusJakartaFontFamily,
-                    fontWeight = FontWeight.SemiBold,
-                    fontSize = 14.5.sp,
-                    color = MaterialTheme.colorScheme.onSurface
-                )
-                Text(
-                    text = "Automatically checks dilbertwayne29-alt/PE-Free-Edition on startup. Nothing downloads until you approve it.",
-                    fontFamily = PlusJakartaFontFamily,
-                    fontSize = 12.5.sp,
-                    lineHeight = 17.sp,
-                    color = MaterialTheme.colorScheme.onSurfaceVariant
-                )
-            }
-        }
-
-        OutlinedTextField(
-            value = repoText,
-            onValueChange = { updated ->
-                repoText = updated
-                onRepoChange(updated)
-            },
-            label = {
-                Text(
-                    text = "GitHub repository",
-                    fontFamily = PlusJakartaFontFamily,
-                    fontSize = 12.5.sp
-                )
-            },
-            placeholder = {
-                Text(
-                    text = "owner/repo or GitHub URL",
-                    fontFamily = PlusJakartaFontFamily,
-                    fontSize = 13.sp
-                )
-            },
-            singleLine = true,
-            keyboardOptions = KeyboardOptions(imeAction = ImeAction.Done),
-            keyboardActions = KeyboardActions(
-                onDone = {
-                    if (!isChecking) {
-                        onCheckForUpdates(repoText)
-                    }
-                }
-            ),
-            colors = OutlinedTextFieldDefaults.colors(
-                focusedBorderColor = accentColor,
-                focusedLabelColor = accentColor,
-                cursorColor = accentColor
-            ),
-            shape = RoundedCornerShape(12.dp),
-            modifier = Modifier
-                .fillMaxWidth()
-                .testTag("settings_github_repo_input")
-        )
-
-        OutlinedButton(
-            onClick = { onCheckForUpdates(repoText) },
-            enabled = !isChecking,
-            border = BorderStroke(1.25.dp, buttonBorderColor),
-            shape = RoundedCornerShape(12.dp),
-            colors = ButtonDefaults.outlinedButtonColors(contentColor = accentColor),
-            modifier = Modifier
-                .fillMaxWidth()
-                .height(48.dp)
-                .testTag("settings_check_updates_btn")
-        ) {
-            if (isChecking) {
-                CircularProgressIndicator(
-                    color = accentColor,
-                    strokeWidth = 2.dp,
-                    modifier = Modifier.size(16.dp)
-                )
-                Spacer(modifier = Modifier.width(8.dp))
-                Text(
-                    text = "Checking GitHub...",
-                    fontFamily = PlusJakartaFontFamily,
-                    fontWeight = FontWeight.SemiBold,
-                    fontSize = 13.5.sp
-                )
-            } else {
-                Icon(
-                    imageVector = Icons.Outlined.Refresh,
-                    contentDescription = null,
-                    modifier = Modifier.size(18.dp)
-                )
-                Spacer(modifier = Modifier.width(8.dp))
-                Text(
-                    text = "Check for Updates",
-                    fontFamily = PlusJakartaFontFamily,
-                    fontWeight = FontWeight.SemiBold,
-                    fontSize = 13.5.sp
-                )
-            }
-        }
-
-        if (repoUrl != null) {
-            TextButton(
-                onClick = { onOpenExternalUrl(repoUrl) },
-                colors = ButtonDefaults.textButtonColors(contentColor = accentColor),
-                modifier = Modifier
-                    .align(Alignment.CenterHorizontally)
-                    .height(48.dp)
-                    .testTag("settings_open_github_repo_btn")
-            ) {
-                Icon(
-                    imageVector = Icons.AutoMirrored.Outlined.OpenInNew,
-                    contentDescription = null,
-                    modifier = Modifier.size(16.dp)
-                )
-                Spacer(modifier = Modifier.width(6.dp))
-                Text(
-                    text = "Open GitHub Repository",
-                    fontFamily = PlusJakartaFontFamily,
-                    fontWeight = FontWeight.Medium,
-                    fontSize = 13.sp
-                )
-            }
-        }
-
-        when (val state = updateCheckState) {
-            UpdateCheckState.Idle,
-            UpdateCheckState.Checking -> Unit
-
-            is UpdateCheckState.UpdateAvailable -> {
-                Surface(
-                    color = MaterialTheme.colorScheme.surfaceVariant,
-                    shape = RoundedCornerShape(12.dp),
-                    border = BorderStroke(1.dp, MaterialTheme.colorScheme.primary.copy(alpha = 0.55f)),
-                    modifier = Modifier
-                        .fillMaxWidth()
-                        .testTag("settings_update_available_card")
-                ) {
-                    Column(
-                        modifier = Modifier.padding(12.dp),
-                        verticalArrangement = Arrangement.spacedBy(8.dp)
-                    ) {
-                        Row(
-                            verticalAlignment = Alignment.CenterVertically,
-                            horizontalArrangement = Arrangement.spacedBy(8.dp)
-                        ) {
-                            Icon(
-                                imageVector = Icons.Outlined.SystemUpdate,
-                                contentDescription = null,
-                                tint = MaterialTheme.colorScheme.primary,
-                                modifier = Modifier.size(18.dp)
-                            )
-                            Text(
-                                text = "Update available",
-                                fontFamily = PlusJakartaFontFamily,
-                                fontWeight = FontWeight.Bold,
-                                fontSize = 13.5.sp,
-                                color = MaterialTheme.colorScheme.onSurface
-                            )
-                        }
-
-                        Text(
-                            text = state.summary,
-                            fontFamily = PlusJakartaFontFamily,
-                            fontSize = 12.5.sp,
-                            lineHeight = 18.sp,
-                            color = MaterialTheme.colorScheme.onSurface
-                        )
-
-                        val assetDetails = listOfNotNull(
-                            state.release.apkAssetName,
-                            state.release.formatApkSize()
-                        ).joinToString(" · ")
-                        if (assetDetails.isNotEmpty()) {
-                            Text(
-                                text = assetDetails,
-                                fontFamily = PlusJakartaFontFamily,
-                                fontSize = 11.5.sp,
-                                color = MaterialTheme.colorScheme.onSurfaceVariant
-                            )
-                        }
-
-                        if (state.release.body.isNotBlank()) {
-                            Text(
-                                text = state.release.body,
-                                fontFamily = PlusJakartaFontFamily,
-                                fontSize = 12.sp,
-                                lineHeight = 17.sp,
-                                maxLines = 4,
-                                overflow = TextOverflow.Ellipsis,
-                                color = MaterialTheme.colorScheme.onSurfaceVariant
-                            )
-                        }
-
-                        val hasDirectApk = !state.release.apkDownloadUrl.isNullOrBlank()
-                        if (hasDirectApk) {
-                            when (apkDownloadState) {
-                                is ApkDownloadState.Downloading -> {
-                                    Column(
-                                        modifier = Modifier.fillMaxWidth(),
-                                        verticalArrangement = Arrangement.spacedBy(6.dp)
-                                    ) {
-                                        val progress = apkDownloadState.progress
-                                        if (progress != null) {
-                                            LinearProgressIndicator(
-                                                progress = { progress },
-                                                color = MaterialTheme.colorScheme.primary,
-                                                trackColor = MaterialTheme.colorScheme.outline.copy(alpha = 0.25f),
-                                                modifier = Modifier
-                                                    .fillMaxWidth()
-                                                    .height(6.dp)
-                                                    .clip(RoundedCornerShape(3.dp))
-                                            )
-                                        } else {
-                                            LinearProgressIndicator(
-                                                color = MaterialTheme.colorScheme.primary,
-                                                trackColor = MaterialTheme.colorScheme.outline.copy(alpha = 0.25f),
-                                                modifier = Modifier
-                                                    .fillMaxWidth()
-                                                    .height(6.dp)
-                                                    .clip(RoundedCornerShape(3.dp))
-                                            )
-                                        }
-                                        val progressLabel = if (apkDownloadState.totalBytes > 0L) {
-                                            val pct = ((apkDownloadState.progress ?: 0f) * 100).toInt()
-                                            "Downloading update… ${formatBytesReadable(apkDownloadState.downloadedBytes)} / ${formatBytesReadable(apkDownloadState.totalBytes)} ($pct%)"
-                                        } else {
-                                            "Downloading update… ${formatBytesReadable(apkDownloadState.downloadedBytes)}"
-                                        }
-                                        Text(
-                                            text = progressLabel,
-                                            fontFamily = PlusJakartaFontFamily,
-                                            fontSize = 12.sp,
-                                            color = MaterialTheme.colorScheme.onSurfaceVariant
-                                        )
-                                        OutlinedButton(
-                                            onClick = onCancelUpdateDownload,
-                                            shape = RoundedCornerShape(10.dp),
-                                            border = BorderStroke(1.25.dp, buttonBorderColor),
-                                            colors = ButtonDefaults.outlinedButtonColors(contentColor = accentColor),
-                                            modifier = Modifier
-                                                .fillMaxWidth()
-                                                .height(48.dp)
-                                                .testTag("settings_cancel_update_download_btn")
-                                        ) {
-                                            Text(
-                                                text = "Cancel Download",
-                                                fontFamily = PlusJakartaFontFamily,
-                                                fontWeight = FontWeight.SemiBold,
-                                                fontSize = 13.sp
-                                            )
-                                        }
-                                    }
-                                }
-
-                                is ApkDownloadState.ReadyToInstall -> {
-                                    Button(
-                                        onClick = { onInstallDownloadedApk(apkDownloadState.apkFile) },
-                                        shape = RoundedCornerShape(10.dp),
-                                        border = BorderStroke(1.25.dp, MaterialTheme.colorScheme.onPrimaryContainer),
-                                        modifier = Modifier
-                                            .fillMaxWidth()
-                                            .height(48.dp)
-                                            .testTag("settings_install_downloaded_apk_btn")
-                                    ) {
-                                        Icon(
-                                            imageVector = Icons.Outlined.SystemUpdate,
-                                            contentDescription = null,
-                                            modifier = Modifier.size(16.dp)
-                                        )
-                                        Spacer(modifier = Modifier.width(8.dp))
-                                        Text(
-                                            text = "Install Update",
-                                            fontFamily = PlusJakartaFontFamily,
-                                            fontWeight = FontWeight.SemiBold,
-                                            fontSize = 13.sp
-                                        )
-                                    }
-                                }
-
-                                is ApkDownloadState.Failed -> {
-                                    Text(
-                                        text = apkDownloadState.message,
-                                        fontFamily = PlusJakartaFontFamily,
-                                        fontSize = 12.sp,
-                                        lineHeight = 16.sp,
-                                        color = MaterialTheme.colorScheme.error
-                                    )
-                                    Button(
-                                        onClick = { onDownloadAndInstallUpdate(state.release) },
-                                        shape = RoundedCornerShape(10.dp),
-                                        border = BorderStroke(1.25.dp, MaterialTheme.colorScheme.onPrimaryContainer),
-                                        modifier = Modifier
-                                            .fillMaxWidth()
-                                            .height(48.dp)
-                                            .testTag("settings_download_install_update_btn")
-                                    ) {
-                                        Icon(
-                                            imageVector = Icons.Outlined.Download,
-                                            contentDescription = null,
-                                            modifier = Modifier.size(16.dp)
-                                        )
-                                        Spacer(modifier = Modifier.width(8.dp))
-                                        Text(
-                                            text = "Retry Download & Install",
-                                            fontFamily = PlusJakartaFontFamily,
-                                            fontWeight = FontWeight.SemiBold,
-                                            fontSize = 13.sp
-                                        )
-                                    }
-                                }
-
-                                ApkDownloadState.Idle -> {
-                                    Button(
-                                        onClick = { onDownloadAndInstallUpdate(state.release) },
-                                        shape = RoundedCornerShape(10.dp),
-                                        border = BorderStroke(1.25.dp, MaterialTheme.colorScheme.onPrimaryContainer),
-                                        modifier = Modifier
-                                            .fillMaxWidth()
-                                            .height(48.dp)
-                                            .testTag("settings_download_install_update_btn")
-                                    ) {
-                                        Icon(
-                                            imageVector = Icons.Outlined.Download,
-                                            contentDescription = null,
-                                            modifier = Modifier.size(16.dp)
-                                        )
-                                        Spacer(modifier = Modifier.width(8.dp))
-                                        Text(
-                                            text = "Download & Install",
-                                            fontFamily = PlusJakartaFontFamily,
-                                            fontWeight = FontWeight.SemiBold,
-                                            fontSize = 13.sp
-                                        )
-                                    }
-                                }
-                            }
-
-                            OutlinedButton(
-                                onClick = { onOpenExternalUrl(state.release.htmlUrl) },
-                                shape = RoundedCornerShape(10.dp),
-                                border = BorderStroke(1.25.dp, buttonBorderColor),
-                                colors = ButtonDefaults.outlinedButtonColors(contentColor = accentColor),
-                                modifier = Modifier
-                                    .fillMaxWidth()
-                                    .height(48.dp)
-                                    .testTag("settings_open_github_release_btn")
-                            ) {
-                                Icon(
-                                    imageVector = Icons.AutoMirrored.Outlined.OpenInNew,
-                                    contentDescription = null,
-                                    modifier = Modifier.size(16.dp)
-                                )
-                                Spacer(modifier = Modifier.width(8.dp))
-                                Text(
-                                    text = "Open Release on GitHub",
-                                    fontFamily = PlusJakartaFontFamily,
-                                    fontWeight = FontWeight.SemiBold,
-                                    fontSize = 13.sp
-                                )
-                            }
-                        } else {
-                            Button(
-                                onClick = { onOpenExternalUrl(state.release.htmlUrl) },
-                                shape = RoundedCornerShape(10.dp),
-                                border = BorderStroke(1.25.dp, MaterialTheme.colorScheme.onPrimaryContainer),
-                                modifier = Modifier
-                                    .fillMaxWidth()
-                                    .height(48.dp)
-                                    .testTag("settings_open_github_release_btn")
-                            ) {
-                                Icon(
-                                    imageVector = Icons.AutoMirrored.Outlined.OpenInNew,
-                                    contentDescription = null,
-                                    modifier = Modifier.size(16.dp)
-                                )
-                                Spacer(modifier = Modifier.width(8.dp))
-                                Text(
-                                    text = "Open Release on GitHub",
-                                    fontFamily = PlusJakartaFontFamily,
-                                    fontWeight = FontWeight.SemiBold,
-                                    fontSize = 13.sp
-                                )
-                            }
-                        }
-                    }
-                }
-            }
-
-            is UpdateCheckState.UpToDate -> {
-                Row(
-                    modifier = Modifier
-                        .fillMaxWidth()
-                        .clip(RoundedCornerShape(12.dp))
-                        .background(MaterialTheme.colorScheme.surfaceVariant)
-                        .padding(horizontal = 12.dp, vertical = 10.dp)
-                        .testTag("settings_update_up_to_date_row"),
-                    verticalAlignment = Alignment.CenterVertically,
-                    horizontalArrangement = Arrangement.spacedBy(8.dp)
-                ) {
-                    Icon(
-                        imageVector = Icons.Outlined.CheckCircle,
-                        contentDescription = null,
-                        tint = StarGreen,
-                        modifier = Modifier.size(18.dp)
-                    )
-                    Text(
-                        text = state.summary,
-                        fontFamily = PlusJakartaFontFamily,
-                        fontSize = 12.5.sp,
-                        lineHeight = 17.sp,
-                        color = MaterialTheme.colorScheme.onSurface,
-                        modifier = Modifier.weight(1f)
-                    )
-                }
-            }
-
-            is UpdateCheckState.Error -> {
-                Row(
-                    modifier = Modifier
-                        .fillMaxWidth()
-                        .clip(RoundedCornerShape(12.dp))
-                        .background(MaterialTheme.colorScheme.errorContainer.copy(alpha = 0.55f))
-                        .padding(horizontal = 12.dp, vertical = 10.dp)
-                        .testTag("settings_update_error_row"),
-                    verticalAlignment = Alignment.CenterVertically,
-                    horizontalArrangement = Arrangement.spacedBy(8.dp)
-                ) {
-                    Icon(
-                        imageVector = Icons.Outlined.ErrorOutline,
-                        contentDescription = null,
-                        tint = MaterialTheme.colorScheme.error,
-                        modifier = Modifier.size(18.dp)
-                    )
-                    Text(
-                        text = state.message,
-                        fontFamily = PlusJakartaFontFamily,
-                        fontSize = 12.5.sp,
-                        lineHeight = 17.sp,
-                        color = MaterialTheme.colorScheme.onSurface,
-                        modifier = Modifier.weight(1f)
-                    )
-                }
-            }
-        }
-    }
-}
-
-@Composable
-private fun OcrModelSettingsCardContent(
-    ocrModelState: OcrModelState,
-    isCheckingEmbeddedText: Boolean,
-    embeddedTextReport: PdfEmbeddedTextReport?,
-    accentColor: Color,
-    onDownloadOcrModel: () -> Unit,
-    onCheckEmbeddedText: () -> Unit
-) {
-    val buttonBorderColor = MaterialTheme.colorScheme.onPrimaryContainer
-    Column(
-        modifier = Modifier
-            .fillMaxWidth()
-            .padding(16.dp),
-        verticalArrangement = Arrangement.spacedBy(12.dp)
-    ) {
-        Row(
-            modifier = Modifier.fillMaxWidth(),
-            verticalAlignment = Alignment.CenterVertically,
-            horizontalArrangement = Arrangement.spacedBy(12.dp)
-        ) {
-            Icon(
-                imageVector = Icons.Outlined.Download,
-                contentDescription = null,
-                tint = accentColor,
-                modifier = Modifier.size(20.dp)
-            )
-            Column(modifier = Modifier.weight(1f)) {
-                Text(
-                    text = "On-demand OCR model",
-                    fontFamily = PlusJakartaFontFamily,
-                    fontWeight = FontWeight.SemiBold,
-                    fontSize = 14.5.sp,
-                    color = MaterialTheme.colorScheme.onSurface
-                )
-                Text(
-                    text = "Download text recognition only if you want to search inside downloaded PDF editions. Keeps the app installer much smaller.",
-                    fontFamily = PlusJakartaFontFamily,
-                    fontSize = 12.5.sp,
-                    lineHeight = 17.sp,
-                    color = MaterialTheme.colorScheme.onSurfaceVariant
-                )
-            }
-        }
-
-        when (ocrModelState) {
-            OcrModelState.Checking -> {
-                Row(
-                    verticalAlignment = Alignment.CenterVertically,
-                    horizontalArrangement = Arrangement.spacedBy(10.dp),
-                    modifier = Modifier.padding(vertical = 2.dp)
-                ) {
-                    CircularProgressIndicator(
-                        color = accentColor,
-                        strokeWidth = 2.dp,
-                        modifier = Modifier.size(16.dp)
-                    )
-                    Text(
-                        text = "Checking availability…",
-                        fontFamily = PlusJakartaFontFamily,
-                        fontSize = 12.5.sp,
-                        color = MaterialTheme.colorScheme.onSurfaceVariant
-                    )
-                }
-            }
-
-            OcrModelState.NotInstalled -> {
-                Button(
-                    onClick = onDownloadOcrModel,
-                    shape = RoundedCornerShape(12.dp),
-                    border = BorderStroke(1.25.dp, buttonBorderColor),
-                    modifier = Modifier
-                        .fillMaxWidth()
-                        .height(48.dp)
-                        .testTag("settings_download_ocr_btn")
-                ) {
-                    Icon(
-                        imageVector = Icons.Outlined.Download,
-                        contentDescription = null,
-                        modifier = Modifier.size(18.dp)
-                    )
-                    Spacer(modifier = Modifier.width(8.dp))
-                    Text(
-                        text = "Download OCR Model",
-                        fontFamily = PlusJakartaFontFamily,
-                        fontWeight = FontWeight.SemiBold,
-                        fontSize = 13.5.sp
-                    )
-                }
-            }
-
-            is OcrModelState.Downloading -> {
-                Column(
-                    modifier = Modifier.fillMaxWidth(),
-                    verticalArrangement = Arrangement.spacedBy(6.dp)
-                ) {
-                    val progress = ocrModelState.progress
-                    if (progress != null) {
-                        LinearProgressIndicator(
-                            progress = { progress },
-                            color = MaterialTheme.colorScheme.primary,
-                            trackColor = MaterialTheme.colorScheme.outline.copy(alpha = 0.25f),
-                            modifier = Modifier
-                                .fillMaxWidth()
-                                .height(6.dp)
-                                .clip(RoundedCornerShape(3.dp))
-                        )
-                    } else {
-                        LinearProgressIndicator(
-                            color = MaterialTheme.colorScheme.primary,
-                            trackColor = MaterialTheme.colorScheme.outline.copy(alpha = 0.25f),
-                            modifier = Modifier
-                                .fillMaxWidth()
-                                .height(6.dp)
-                                .clip(RoundedCornerShape(3.dp))
-                        )
-                    }
-                    val pct = ocrModelState.progress?.let { " (${(it * 100).toInt()}%)" }.orEmpty()
-                    Text(
-                        text = "Downloading via Google Play Services…$pct",
-                        fontFamily = PlusJakartaFontFamily,
-                        fontSize = 12.sp,
-                        color = MaterialTheme.colorScheme.onSurfaceVariant
-                    )
-                }
-            }
-
-            OcrModelState.Installed -> {
-                Row(
-                    modifier = Modifier
-                        .fillMaxWidth()
-                        .clip(RoundedCornerShape(12.dp))
-                        .background(MaterialTheme.colorScheme.surfaceVariant)
-                        .padding(horizontal = 12.dp, vertical = 10.dp)
-                        .testTag("settings_ocr_installed_row"),
-                    verticalAlignment = Alignment.CenterVertically,
-                    horizontalArrangement = Arrangement.spacedBy(8.dp)
-                ) {
-                    Icon(
-                        imageVector = Icons.Outlined.CheckCircle,
-                        contentDescription = null,
-                        tint = StarGreen,
-                        modifier = Modifier.size(18.dp)
-                    )
-                    Text(
-                        text = "Installed · Ready for offline scanning & indexing",
-                        fontFamily = PlusJakartaFontFamily,
-                        fontSize = 12.5.sp,
-                        lineHeight = 17.sp,
-                        color = MaterialTheme.colorScheme.onSurface,
-                        modifier = Modifier.weight(1f)
-                    )
-                }
-            }
-
-            is OcrModelState.Failed -> {
-                Row(
-                    modifier = Modifier
-                        .fillMaxWidth()
-                        .clip(RoundedCornerShape(12.dp))
-                        .background(MaterialTheme.colorScheme.errorContainer.copy(alpha = 0.55f))
-                        .padding(horizontal = 12.dp, vertical = 10.dp),
-                    verticalAlignment = Alignment.CenterVertically,
-                    horizontalArrangement = Arrangement.spacedBy(8.dp)
-                ) {
-                    Icon(
-                        imageVector = Icons.Outlined.ErrorOutline,
-                        contentDescription = null,
-                        tint = MaterialTheme.colorScheme.error,
-                        modifier = Modifier.size(18.dp)
-                    )
-                    Text(
-                        text = ocrModelState.message,
-                        fontFamily = PlusJakartaFontFamily,
-                        fontSize = 12.5.sp,
-                        lineHeight = 17.sp,
-                        color = MaterialTheme.colorScheme.onSurface,
-                        modifier = Modifier.weight(1f)
-                    )
-                }
-                OutlinedButton(
-                    onClick = onDownloadOcrModel,
-                    shape = RoundedCornerShape(12.dp),
-                    border = BorderStroke(1.25.dp, buttonBorderColor),
-                    colors = ButtonDefaults.outlinedButtonColors(contentColor = accentColor),
-                    modifier = Modifier
-                        .fillMaxWidth()
-                        .height(48.dp)
-                        .testTag("settings_retry_ocr_btn")
-                ) {
-                    Icon(
-                        imageVector = Icons.Outlined.Download,
-                        contentDescription = null,
-                        modifier = Modifier.size(18.dp)
-                    )
-                    Spacer(modifier = Modifier.width(8.dp))
-                    Text(
-                        text = "Retry OCR Download",
-                        fontFamily = PlusJakartaFontFamily,
-                        fontWeight = FontWeight.SemiBold,
-                        fontSize = 13.5.sp
-                    )
-                }
-            }
-
-            is OcrModelState.Unavailable -> {
-                Row(
-                    modifier = Modifier
-                        .fillMaxWidth()
-                        .clip(RoundedCornerShape(12.dp))
-                        .background(MaterialTheme.colorScheme.surfaceVariant)
-                        .padding(horizontal = 12.dp, vertical = 10.dp),
-                    verticalAlignment = Alignment.CenterVertically,
-                    horizontalArrangement = Arrangement.spacedBy(8.dp)
-                ) {
-                    Icon(
-                        imageVector = Icons.Outlined.ErrorOutline,
-                        contentDescription = null,
-                        tint = MaterialTheme.colorScheme.onSurfaceVariant,
-                        modifier = Modifier.size(18.dp)
-                    )
-                    Text(
-                        text = ocrModelState.message,
-                        fontFamily = PlusJakartaFontFamily,
-                        fontSize = 12.5.sp,
-                        lineHeight = 17.sp,
-                        color = MaterialTheme.colorScheme.onSurfaceVariant,
-                        modifier = Modifier.weight(1f)
-                    )
-                }
-            }
-        }
-
-        HorizontalDivider(
-            thickness = 0.75.dp,
-            color = MaterialTheme.colorScheme.outline.copy(alpha = 0.45f)
-        )
-
-        OutlinedButton(
-            onClick = onCheckEmbeddedText,
-            enabled = !isCheckingEmbeddedText,
-            shape = RoundedCornerShape(12.dp),
-            border = BorderStroke(1.25.dp, buttonBorderColor),
-            colors = ButtonDefaults.outlinedButtonColors(contentColor = accentColor),
-            modifier = Modifier
-                .fillMaxWidth()
-                .height(48.dp)
-                .testTag("settings_check_embedded_text_btn")
-        ) {
-            if (isCheckingEmbeddedText) {
-                CircularProgressIndicator(
-                    color = accentColor,
-                    strokeWidth = 2.dp,
-                    modifier = Modifier.size(16.dp)
-                )
-                Spacer(modifier = Modifier.width(8.dp))
-                Text(
-                    text = "Inspecting PDFs…",
-                    fontFamily = PlusJakartaFontFamily,
-                    fontWeight = FontWeight.SemiBold,
-                    fontSize = 13.sp
-                )
-            } else {
-                Text(
-                    text = "Test PDFs for Embedded Text",
-                    fontFamily = PlusJakartaFontFamily,
-                    fontWeight = FontWeight.SemiBold,
-                    fontSize = 13.sp
-                )
-            }
-        }
-
-        if (embeddedTextReport != null) {
-            val isPositive = embeddedTextReport.verdict == EmbeddedTextVerdict.EMBEDDED_TEXT ||
-                embeddedTextReport.verdict == EmbeddedTextVerdict.MIXED
-            Column(
-                modifier = Modifier
-                    .fillMaxWidth()
-                    .clip(RoundedCornerShape(12.dp))
-                    .background(MaterialTheme.colorScheme.surfaceVariant)
-                    .padding(horizontal = 12.dp, vertical = 10.dp)
-                    .testTag("settings_embedded_text_report"),
-                verticalArrangement = Arrangement.spacedBy(4.dp)
-            ) {
-                Text(
-                    text = embeddedTextReport.summary,
-                    fontFamily = PlusJakartaFontFamily,
-                    fontWeight = FontWeight.Bold,
-                    fontSize = 12.5.sp,
-                    color = if (isPositive) StarGreen else MaterialTheme.colorScheme.onSurface
-                )
-                Text(
-                    text = embeddedTextReport.details,
-                    fontFamily = PlusJakartaFontFamily,
-                    fontSize = 12.sp,
-                    lineHeight = 17.sp,
-                    color = MaterialTheme.colorScheme.onSurfaceVariant
-                )
-                if (!embeddedTextReport.sampleSnippet.isNullOrBlank()) {
-                    Text(
-                        text = "Sample: \"${embeddedTextReport.sampleSnippet}\"",
-                        fontFamily = PlusJakartaFontFamily,
-                        fontSize = 11.5.sp,
-                        lineHeight = 16.sp,
-                        color = MaterialTheme.colorScheme.onSurface
-                    )
                 }
             }
         }
@@ -1671,12 +917,4 @@ private fun PressEnterpriseStarLogo(
             drawPath(path = path, color = InkBlack, style = strokeStyle)
         }
     }
-}
-
-private fun formatBytesReadable(bytes: Long): String {
-    if (bytes < 1024L) return "$bytes B"
-    val kb = bytes / 1024.0
-    if (kb < 1024.0) return String.format(Locale.US, "%.0f KB", kb)
-    val mb = kb / 1024.0
-    return String.format(Locale.US, "%.1f MB", mb)
 }

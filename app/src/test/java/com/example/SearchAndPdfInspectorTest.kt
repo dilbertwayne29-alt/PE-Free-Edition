@@ -77,6 +77,65 @@ class SearchAndPdfInspectorTest {
     }
 
     @Test
+    fun testPhraseHighlightPrefersAdjacentMatchesAndEscapesLikeWildcards() {
+        val context = ApplicationProvider.getApplicationContext<Context>()
+        val db = OcrSearchDatabase(context)
+        val dateKey = "20261216"
+        val pdfSize = 555_000L
+
+        db.clearAllIndex()
+        db.upsertPageIndex(
+            dateKey = dateKey,
+            pdfSize = pdfSize,
+            totalPageCount = 1,
+            pageNumber = 1,
+            normalized = NormalizedPageText(
+                displayText = "Council met earlier. Bloomsburg council voted day by day on 50% funding.",
+                searchText = "council met earlier. bloomsburg council voted day by day on 50% funding."
+            ),
+            wordBoxes = listOf(
+                OcrWordBox("council", 0.05f, 0.10f, 0.15f, 0.12f),
+                OcrWordBox("met", 0.16f, 0.10f, 0.22f, 0.12f),
+                OcrWordBox("earlier", 0.23f, 0.10f, 0.34f, 0.12f),
+                OcrWordBox("blooms-", 0.10f, 0.20f, 0.20f, 0.22f),
+                OcrWordBox("burg", 0.21f, 0.20f, 0.29f, 0.22f),
+                OcrWordBox("council", 0.30f, 0.20f, 0.42f, 0.22f),
+                OcrWordBox("voted", 0.43f, 0.20f, 0.50f, 0.22f),
+                OcrWordBox("day", 0.10f, 0.30f, 0.15f, 0.32f),
+                OcrWordBox("by", 0.16f, 0.30f, 0.20f, 0.32f),
+                OcrWordBox("day", 0.21f, 0.30f, 0.26f, 0.32f)
+            )
+        )
+        db.markEditionIndexComplete(dateKey, pdfSize, 1)
+        assertEquals(1, db.getIndexedEditionCount())
+
+        // Adjacent phrase skips the unrelated "council" at left=0.05 and matches "blooms-burg council"
+        val phraseBoxes = db.getHighlightRects(dateKey, 1, "Bloomsburg council")
+        assertEquals(3, phraseBoxes.size)
+        assertEquals(0.10f, phraseBoxes[0].left, 0.001f)
+        assertEquals(0.21f, phraseBoxes[1].left, 0.001f)
+        assertEquals(0.30f, phraseBoxes[2].left, 0.001f)
+
+        // Repeated-word phrase keeps both occurrences of "day"
+        val repeatBoxes = db.getHighlightRects(dateKey, 1, "day by day")
+        assertEquals(3, repeatBoxes.size)
+
+        // Non-adjacent multi-word query falls back to highlighting individual terms
+        val fallbackBoxes = db.getHighlightRects(dateKey, 1, "earlier voted")
+        assertEquals(2, fallbackBoxes.size)
+
+        // SQL LIKE wildcards are escaped literally
+        assertTrue(db.search("%%%").isEmpty())
+        assertTrue(db.search("50_").isEmpty())
+        assertEquals(1, db.search("50%").size)
+
+        // clearAllIndex resets everything cleanly
+        db.clearAllIndex()
+        assertEquals(0, db.getIndexedEditionCount())
+        assertTrue(db.search("council").isEmpty())
+    }
+
+    @Test
     fun testPdfEmbeddedTextInspectorDetectsFlateTextAndImageOnlyPdfs() {
         val date = EditionDate(2026, 12, 18)
 

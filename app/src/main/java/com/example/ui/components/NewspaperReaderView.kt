@@ -85,7 +85,10 @@ import com.example.data.model.EditionDate
 import com.example.data.model.EditionInfo
 import com.example.data.repository.NewspaperRepository
 import com.example.data.search.NormalizedHighlightRect
+import com.example.data.storage.PdfPageRenderCache
 import com.example.ui.theme.NewsprintWhite
+import com.example.ui.theme.SearchHighlightBorder
+import com.example.ui.theme.SearchHighlightFill
 import kotlinx.coroutines.Job
 import kotlinx.coroutines.launch
 import java.io.File
@@ -832,8 +835,8 @@ fun NewspaperReaderView(
                                 ) {
                                     val padX = size.width * 0.0035f
                                     val padY = size.height * 0.002f
-                                    val fill = Color(0xFFFFD54F).copy(alpha = 0.42f)
-                                    val border = Color(0xFFF59E0B).copy(alpha = 0.78f)
+                                    val fill = SearchHighlightFill.copy(alpha = 0.42f)
+                                    val border = SearchHighlightBorder.copy(alpha = 0.78f)
                                     val strokeWidth = 1.5.dp.toPx()
                                     val radius = CornerRadius(3.dp.toPx(), 3.dp.toPx())
 
@@ -1018,7 +1021,7 @@ fun NewspaperReaderView(
                         Icon(
                             imageVector = Icons.Default.ZoomOutMap,
                             contentDescription = "Reset Zoom",
-                            tint = Color.White,
+                            tint = MaterialTheme.colorScheme.onPrimary,
                             modifier = Modifier.size(20.dp)
                         )
                     }

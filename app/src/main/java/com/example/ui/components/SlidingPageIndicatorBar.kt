@@ -365,7 +365,7 @@ fun SlidingPageIndicatorBar(
                                         text = pageNum.toString(),
                                         fontSize = 12.5.sp,
                                         fontWeight = if (isSelected) FontWeight.Bold else FontWeight.Medium,
-                                        color = if (isSelected) Color.White else subtleInk,
+                                        color = if (isSelected) MaterialTheme.colorScheme.onPrimary else subtleInk,
                                         textAlign = TextAlign.Center,
                                         maxLines = 1
                                     )

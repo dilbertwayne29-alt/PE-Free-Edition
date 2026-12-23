@@ -1,6 +1,5 @@
 package com.example.data.model
 
-import java.text.SimpleDateFormat
 import java.util.Calendar
 import java.util.Date
 import java.util.Locale
@@ -56,29 +55,13 @@ data class EditionDate(
         return "https://s3.us-east-1.amazonaws.com/pages.pressenterpriseonline.com/content/$year/$monthPadded/$dayPadded/$year-$monthPadded-$dayPadded-$pageStr$suffix.jpg"
     }
 
-    fun formatNewspaperBanner(): String {
-        val cal = toCalendar()
-        val sdf = SimpleDateFormat("EEEE, MMMM d, yyyy", Locale.US)
-        return sdf.format(cal.time).uppercase(Locale.US)
-    }
+    fun formatNewspaperBanner(): String = FormatUtils.formatBanner(toCalendar().time)
 
-    fun formatDisplay(): String {
-        val cal = toCalendar()
-        val sdf = SimpleDateFormat("EEEE, MMM d, yyyy", Locale.US)
-        return sdf.format(cal.time)
-    }
+    fun formatDisplay(): String = FormatUtils.formatDisplay(toCalendar().time)
 
-    fun formatShortDisplay(): String {
-        val cal = toCalendar()
-        val sdf = SimpleDateFormat("EEE, MMM d, yyyy", Locale.US)
-        return sdf.format(cal.time)
-    }
+    fun formatShortDisplay(): String = FormatUtils.formatShortDisplay(toCalendar().time)
 
-    fun formatCompactDisplay(): String {
-        val cal = toCalendar()
-        val sdf = SimpleDateFormat("MMM d, yyyy", Locale.US)
-        return sdf.format(cal.time)
-    }
+    fun formatCompactDisplay(): String = FormatUtils.formatCompactDisplay(toCalendar().time)
 
     fun formatBookmarklet(): String {
         return "$monthPadded/$dayPadded/$year2Digit"
@@ -256,9 +239,8 @@ data class DashboardLog(
 ) {
     companion object {
         fun create(date: EditionDate, message: String, isSuccess: Boolean = true): DashboardLog {
-            val sdf = SimpleDateFormat("h:mm:ss a", Locale.US)
             return DashboardLog(
-                timeFormatted = sdf.format(Date()),
+                timeFormatted = FormatUtils.formatLogTime(Date()),
                 date = date,
                 message = message,
                 isSuccess = isSuccess

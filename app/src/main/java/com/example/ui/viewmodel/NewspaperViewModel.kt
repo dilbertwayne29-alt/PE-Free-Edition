@@ -445,8 +445,17 @@ class NewspaperViewModel(application: Application) : AndroidViewModel(applicatio
 
     fun refreshStorageStats() {
         viewModelScope.launch(Dispatchers.IO) {
-            _cachedEditionDateKeys.value = repository.getAllCachedPdfDateKeys()
+            val keys = repository.getAllCachedPdfDateKeys()
+            _cachedEditionDateKeys.value = keys
             _storageStats.value = repository.getStorageStats()
+            if (!_ocrIndexStatus.value.isIndexing) {
+                val indexedKeys = ocrDatabase.getIndexedEditionDateKeys()
+                _ocrIndexStatus.value = OcrIndexStatus(
+                    isIndexing = false,
+                    indexedEditionCount = keys.count { indexedKeys.contains(it) },
+                    totalDownloadedEditionCount = keys.size
+                )
+            }
         }
     }
 
@@ -521,6 +530,37 @@ class NewspaperViewModel(application: Application) : AndroidViewModel(applicatio
                 _embeddedTextReport.value = PdfEmbeddedTextInspector.inspectEditions(files)
             } finally {
                 _isCheckingEmbeddedText.value = false
+            }
+        }
+    }
+
+    /**
+     * Clears the entire local OCR search index (text + word highlight boxes) and triggers
+     * a clean re-scan of all downloaded editions if the OCR model is installed.
+     */
+    fun rebuildSearchIndex() {
+        val previousJob = ocrIndexJob
+        ocrIndexJob = null
+        previousJob?.cancel()
+        ocrNeedsRescan.set(false)
+        _searchResults.value = emptyList()
+        _activePageHighlight.value = null
+
+        workScope.launch(Dispatchers.IO) {
+            ocrIndexMutex.withLock {
+                ocrDatabase.clearAllIndex()
+                val total = repository.getAllCachedPdfDateKeys().size
+                _ocrIndexStatus.value = OcrIndexStatus(
+                    isIndexing = false,
+                    indexedEditionCount = 0,
+                    totalDownloadedEditionCount = total
+                )
+            }
+            if (ocrModelState.value is OcrModelState.Installed) {
+                _toastMessage.tryEmit("Rebuilding offline search index…")
+                ensureDownloadedEditionsIndexed()
+            } else {
+                _toastMessage.tryEmit("Offline search index cleared")
             }
         }
     }
