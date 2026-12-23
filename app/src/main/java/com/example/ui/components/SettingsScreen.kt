@@ -146,9 +146,9 @@ fun SettingsScreen(
             text = {
                 Text(
                     text = if (ocrModelState is OcrModelState.Installed) {
-                        "This clears the local search text database and re-scans your downloaded PDF editions so every page has fresh text and highlight boxes. Your saved PDFs will not be deleted."
+                        "This clears the local search database and re-indexes all downloaded PDF editions using embedded text plus OCR fallback for scanned pages. Your saved PDFs will not be deleted."
                     } else {
-                        "This clears the local search text database. Install the OCR model to scan and re-index your downloaded editions."
+                        "This clears the local search database and immediately re-extracts embedded text from your downloaded PDF editions. Install the optional OCR model to also scan image-only pages."
                     },
                     fontFamily = PlusJakartaFontFamily,
                     fontSize = 14.sp
@@ -164,7 +164,7 @@ fun SettingsScreen(
                     modifier = Modifier.testTag("settings_confirm_rebuild_ocr_btn")
                 ) {
                     Text(
-                        text = if (ocrModelState is OcrModelState.Installed) "Rebuild" else "Clear Index",
+                        text = "Rebuild",
                         fontWeight = FontWeight.SemiBold
                     )
                 }
@@ -510,8 +510,8 @@ fun SettingsScreen(
                     }
                 }
 
-                // 4. OFFLINE SEARCH (OCR)
-                SettingsSectionBlock(title = "OFFLINE SEARCH (OCR)") {
+                // 4. OFFLINE SEARCH
+                SettingsSectionBlock(title = "OFFLINE SEARCH") {
                     OcrModelSettingsCardContent(
                         ocrModelState = ocrModelState,
                         ocrIndexStatus = ocrIndexStatus,

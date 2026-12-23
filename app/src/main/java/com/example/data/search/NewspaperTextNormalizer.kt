@@ -258,20 +258,29 @@ object NewspaperTextNormalizer {
     fun normalizePage(
         blocks: List<OcrBlock>,
         pageWidth: Int,
-        corpusWords: Set<String> = emptySet()
+        corpusWords: Set<String> = emptySet(),
+        applyOcrCorrection: Boolean = false
     ): NormalizedPageText {
         val orderedBlocks = orderBlocksInNewspaperReadingOrder(blocks, pageWidth)
         val displayParts = mutableListOf<String>()
         val searchAliases = linkedSetOf<String>()
 
         for (block in orderedBlocks) {
-            val normalizedBlock = normalizeBlock(block, corpusWords, searchAliases)
+            val normalizedBlock = normalizeBlock(
+                block = block,
+                corpusWords = corpusWords,
+                searchAliases = searchAliases,
+                applyOcrCorrection = applyOcrCorrection
+            )
             if (normalizedBlock.isNotBlank()) {
                 displayParts.add(normalizedBlock)
             }
         }
 
-        val displayText = displayParts.joinToString("\n\n").trim()
+        // Join genuine mid-word hyphenated wraps that cross column or block boundaries
+        // (e.g. bottom of Column 1 ending in "com-" and top of Column 2 starting with "missioner").
+        val mergedParts = joinHyphenatedBlocks(displayParts, corpusWords, searchAliases)
+        val displayText = mergedParts.joinToString("\n\n").trim()
 
         // Also dual-index intra-line hyphenated words (e.g. "well-known", "Press-Enterprise")
         INTRA_LINE_HYPHEN_REGEX.findAll(displayText).forEach { match ->
@@ -298,14 +307,111 @@ object NewspaperTextNormalizer {
         )
     }
 
+    /**
+     * Rejoins genuine mid-word hyphenated wraps when a word splits across column or block
+     * boundaries (for example, bottom of Column 1 ending in "com-" and top of Column 2 starting
+     * with "missioner"). Avoids falsely merging across unrelated headlines or captions.
+     */
+    private fun joinHyphenatedBlocks(
+        parts: List<String>,
+        corpusWords: Set<String>,
+        searchAliases: MutableSet<String>
+    ): List<String> {
+        if (parts.size <= 1) return parts
+        val merged = ArrayList<String>(parts.size)
+        var current = parts[0]
+
+        for (nextIdx in 1 until parts.size) {
+            val next = parts[nextIdx]
+            val lastChar = current.lastOrNull()
+            val hasTrailingHyphen = lastChar != null &&
+                lastChar in HYPHEN_CHARS &&
+                current.length >= 2 &&
+                !current[current.length - 2].isWhitespace()
+
+            if (!hasTrailingHyphen) {
+                merged.add(current)
+                current = next
+                continue
+            }
+
+            // Extract only the final segment after any newline so regex never backtracks over whole blocks
+            val tailBreak = current.lastIndexOf('\n')
+            val currentBeforeTail = if (tailBreak >= 0) current.substring(0, tailBreak + 1) else ""
+            val currentTail = if (tailBreak >= 0) current.substring(tailBreak + 1) else current
+
+            val headBreak = next.indexOf('\n')
+            val nextHead = if (headBreak >= 0) next.substring(0, headBreak) else next
+            val nextAfterHead = if (headBreak >= 0) next.substring(headBreak) else ""
+
+            val trailingMatch = TRAILING_HYPHEN_REGEX.matchEntire(currentTail)
+            val leadingMatch = LEADING_WORD_REGEX.matchEntire(nextHead)
+
+            if (trailingMatch == null || leadingMatch == null) {
+                merged.add(current)
+                current = next
+                continue
+            }
+
+            val beforePrefix = trailingMatch.groupValues[1]
+            val prefixWord = trailingMatch.groupValues[2]
+            val dashChar = trailingMatch.groupValues[3][0]
+            val nextWord = leadingMatch.groupValues[1]
+            val afterNextWord = leadingMatch.groupValues[2]
+
+            val mergedLower = (prefixWord + nextWord).lowercase()
+            val nextStartsLower = nextWord.firstOrNull()?.isLowerCase() == true
+            val isAllCapsWrap = prefixWord.length >= 2 && nextWord.length >= 2 &&
+                prefixWord.all { it.isUpperCase() } && nextWord.all { it.isUpperCase() }
+            val isSafeCrossBlockJoin = dashChar == '\u00AD' ||
+                nextStartsLower ||
+                isAllCapsWrap ||
+                corpusWords.contains(mergedLower)
+
+            if (!isSafeCrossBlockJoin) {
+                merged.add(current)
+                current = next
+                continue
+            }
+
+            val resolution = resolveHyphenatedWrap(
+                prefixWord = prefixWord,
+                nextWord = nextWord,
+                dashChar = dashChar,
+                corpusWords = corpusWords
+            )
+            resolution.aliases.forEach { alias ->
+                if (alias.isNotBlank()) {
+                    searchAliases.add(alias.lowercase())
+                }
+            }
+            current = buildString {
+                append(currentBeforeTail)
+                append(beforePrefix)
+                append(resolution.displayJoined)
+                append(afterNextWord)
+                append(nextAfterHead)
+            }
+        }
+        merged.add(current)
+        return merged
+    }
+
     private fun normalizeBlock(
         block: OcrBlock,
         corpusWords: Set<String>,
-        searchAliases: MutableSet<String>
+        searchAliases: MutableSet<String>,
+        applyOcrCorrection: Boolean = false
     ): String {
         val sortedLines = block.lines
             .mapNotNull { line ->
-                val cleaned = cleanUnicodeArtifacts(line.text)
+                val baseCleaned = cleanUnicodeArtifacts(line.text)
+                val corrected = if (applyOcrCorrection) {
+                    TextQualityEvaluator.correctOcrArtifacts(baseCleaned)
+                } else {
+                    baseCleaned
+                }
+                val cleaned = corrected
                     .replace(HORIZONTAL_SPACES_REGEX, " ")
                     .trim()
                 if (cleaned.isEmpty()) null else line.copy(text = cleaned)
@@ -393,7 +499,8 @@ object NewspaperTextNormalizer {
                             remainingLines = sortedLines.subList(i + 2, sortedLines.size),
                             avgLineHeight = avgLineHeight,
                             corpusWords = corpusWords,
-                            searchAliases = searchAliases
+                            searchAliases = searchAliases,
+                            applyOcrCorrection = applyOcrCorrection
                         )
                         if (remaining.first() !in HYPHEN_CHARS) {
                             sb.append(' ')
@@ -421,7 +528,8 @@ object NewspaperTextNormalizer {
         remainingLines: List<OcrLine>,
         avgLineHeight: Double,
         corpusWords: Set<String>,
-        searchAliases: MutableSet<String>
+        searchAliases: MutableSet<String>,
+        applyOcrCorrection: Boolean = false
     ): String {
         val tailList = ArrayList<OcrLine>(remainingLines.size + 1)
         tailList.add(nextLineMeta.copy(text = prefix))
@@ -435,7 +543,8 @@ object NewspaperTextNormalizer {
                 bottom = remainingLines.lastOrNull()?.bottom ?: nextLineMeta.bottom
             ),
             corpusWords = corpusWords,
-            searchAliases = searchAliases
+            searchAliases = searchAliases,
+            applyOcrCorrection = applyOcrCorrection
         )
     }
 

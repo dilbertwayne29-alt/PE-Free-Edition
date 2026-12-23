@@ -66,7 +66,29 @@ class SearchAndPdfInspectorTest {
         assertEquals(0.10f, townBoxes[0].left, 0.001f)
         assertEquals(0.21f, townBoxes[1].left, 0.001f)
 
-        // Marking edition complete flips isEditionIndexed to true
+        // Marking edition complete with only 1 of 3 pages accounted for must stay incomplete
+        db.markEditionIndexComplete(dateKey, pdfSize, 3)
+        assertFalse(db.isEditionIndexed(dateKey, pdfSize))
+
+        // Accounting for remaining pages allows completion to flip isEditionIndexed to true
+        db.upsertPageIndex(
+            dateKey = dateKey,
+            pdfSize = pdfSize,
+            totalPageCount = 3,
+            pageNumber = 2,
+            normalized = NormalizedPageText("", ""),
+            wordBoxes = emptyList(),
+            source = com.example.data.search.PageIndexSource.BLANK
+        )
+        db.upsertPageIndex(
+            dateKey = dateKey,
+            pdfSize = pdfSize,
+            totalPageCount = 3,
+            pageNumber = 3,
+            normalized = NormalizedPageText("", ""),
+            wordBoxes = emptyList(),
+            source = com.example.data.search.PageIndexSource.BLANK
+        )
         db.markEditionIndexComplete(dateKey, pdfSize, 3)
         assertTrue(db.isEditionIndexed(dateKey, pdfSize))
         assertTrue(db.getIndexedEditionDateKeys().contains(dateKey))

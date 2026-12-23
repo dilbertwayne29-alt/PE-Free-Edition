@@ -35,6 +35,7 @@ import androidx.compose.ui.platform.testTag
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
+import com.example.data.search.IndexingPhase
 import com.example.data.search.OcrIndexStatus
 import com.example.data.search.OcrModelState
 import com.example.data.storage.EmbeddedTextVerdict
@@ -73,14 +74,14 @@ internal fun OcrModelSettingsCardContent(
             )
             Column(modifier = Modifier.weight(1f)) {
                 Text(
-                    text = "On-demand OCR model",
+                    text = "Hybrid search & optional OCR",
                     fontFamily = PlusJakartaFontFamily,
                     fontWeight = FontWeight.SemiBold,
                     fontSize = 14.5.sp,
                     color = MaterialTheme.colorScheme.onSurface
                 )
                 Text(
-                    text = "Download text recognition only if you want to search inside downloaded PDF editions. Keeps the app installer much smaller.",
+                    text = "Embedded PDF text is extracted automatically with zero downloads. Installing the optional OCR model upgrades only scanned or mixed pages.",
                     fontFamily = PlusJakartaFontFamily,
                     fontSize = 12.5.sp,
                     lineHeight = 17.sp,
@@ -277,7 +278,13 @@ internal fun OcrModelSettingsCardContent(
             }
         }
 
-        if (ocrModelState is OcrModelState.Installed || ocrIndexStatus.indexedEditionCount > 0 || ocrIndexStatus.isIndexing) {
+        if (
+            ocrModelState is OcrModelState.Installed ||
+            ocrIndexStatus.totalDownloadedEditionCount > 0 ||
+            ocrIndexStatus.indexedEditionCount > 0 ||
+            ocrIndexStatus.failedPageCount > 0 ||
+            ocrIndexStatus.isIndexing
+        ) {
             HorizontalDivider(
                 thickness = 0.75.dp,
                 color = MaterialTheme.colorScheme.outline.copy(alpha = 0.45f)
@@ -290,11 +297,15 @@ internal fun OcrModelSettingsCardContent(
                     val totalPages = ocrIndexStatus.totalPagesInEdition.coerceAtLeast(1)
                     val pageProgress = (ocrIndexStatus.currentPage.toFloat() / totalPages.toFloat()).coerceIn(0f, 1f)
                     val dateLabel = ocrIndexStatus.currentDate?.formatCompactDisplay().orEmpty()
+                    val phaseVerb = when (ocrIndexStatus.phase) {
+                        IndexingPhase.EMBEDDED_TEXT -> "Extracting text from"
+                        IndexingPhase.OCR_SCAN -> "Scanning with OCR:"
+                    }
                     Text(
                         text = if (dateLabel.isNotEmpty()) {
-                            "Scanning & indexing $dateLabel · Page ${ocrIndexStatus.currentPage} of $totalPages (${ocrIndexStatus.indexedEditionCount}/${ocrIndexStatus.totalDownloadedEditionCount} editions)"
+                            "$phaseVerb $dateLabel · Page ${ocrIndexStatus.currentPage} of $totalPages (${ocrIndexStatus.indexedEditionCount}/${ocrIndexStatus.totalDownloadedEditionCount} editions)"
                         } else {
-                            "Scanning & indexing downloaded editions…"
+                            "Indexing downloaded editions…"
                         },
                         fontFamily = PlusJakartaFontFamily,
                         fontSize = 12.sp,
@@ -323,6 +334,25 @@ internal fun OcrModelSettingsCardContent(
                         fontSize = 12.sp,
                         color = MaterialTheme.colorScheme.onSurfaceVariant
                     )
+                    val breakdownParts = buildList {
+                        if (ocrIndexStatus.embeddedPageCount > 0) add("${ocrIndexStatus.embeddedPageCount} text")
+                        if (ocrIndexStatus.ocrPageCount > 0) add("${ocrIndexStatus.ocrPageCount} OCR")
+                        if (ocrIndexStatus.pendingOcrPageCount > 0) add("${ocrIndexStatus.pendingOcrPageCount} need OCR")
+                        if (ocrIndexStatus.failedPageCount > 0) add("${ocrIndexStatus.failedPageCount} failed")
+                    }
+                    if (breakdownParts.isNotEmpty()) {
+                        Text(
+                            text = breakdownParts.joinToString(" · "),
+                            fontFamily = PlusJakartaFontFamily,
+                            fontSize = 11.5.sp,
+                            color = if (ocrIndexStatus.failedPageCount > 0) {
+                                MaterialTheme.colorScheme.error
+                            } else {
+                                MaterialTheme.colorScheme.onSurfaceVariant.copy(alpha = 0.85f)
+                            },
+                            modifier = Modifier.testTag("settings_index_breakdown_text")
+                        )
+                    }
                 }
 
                 OutlinedButton(
@@ -342,7 +372,11 @@ internal fun OcrModelSettingsCardContent(
                     )
                     Spacer(modifier = Modifier.width(8.dp))
                     Text(
-                        text = if (ocrModelState is OcrModelState.Installed) "Rebuild Search Index" else "Clear Search Index",
+                        text = if (ocrIndexStatus.failedPageCount > 0) {
+                            "Retry & Rebuild Search Index"
+                        } else {
+                            "Rebuild Search Index"
+                        },
                         fontFamily = PlusJakartaFontFamily,
                         fontWeight = FontWeight.SemiBold,
                         fontSize = 13.sp

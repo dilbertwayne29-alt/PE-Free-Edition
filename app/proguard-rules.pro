@@ -12,5 +12,13 @@
 -dontwarn org.bouncycastle.**
 -dontwarn org.openjsse.**
 
+# Optional desktop/JVM packages referenced by pdfbox-android (unused on Android).
+-dontwarn java.awt.**
+-dontwarn javax.imageio.**
+-dontwarn org.apache.commons.logging.**
+-dontwarn org.apache.fontbox.**
+-dontwarn org.spongycastle.**
+-dontwarn com.gemalto.jp2.**
+
 # Note: OkHttp, Coil, Compose, AndroidX, and Play Services ML Kit OCR bundle their own
 # consumer ProGuard rules inside their AARs, which R8 applies automatically.

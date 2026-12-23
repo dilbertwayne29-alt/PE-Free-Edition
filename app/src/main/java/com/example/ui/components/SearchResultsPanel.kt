@@ -38,6 +38,7 @@ import androidx.compose.material3.LinearProgressIndicator
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.Surface
 import androidx.compose.material3.Text
+import androidx.compose.material3.TextButton
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.remember
 import androidx.compose.ui.Alignment
@@ -52,8 +53,10 @@ import androidx.compose.ui.text.style.TextAlign
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
 import com.example.data.model.EditionDate
+import com.example.data.search.IndexingPhase
 import com.example.data.search.OcrIndexStatus
 import com.example.data.search.OcrModelState
+import com.example.data.search.PageIndexSource
 import com.example.data.search.SearchResultItem
 import com.example.ui.theme.LocalIsDarkTheme
 import com.example.ui.theme.NewsprintCream
@@ -119,13 +122,17 @@ fun SearchResultsPanel(
                         val progress = (indexStatus.currentPage.toFloat() / totalPages.toFloat()).coerceIn(0f, 1f)
                         val safeTotalEditions = indexStatus.totalDownloadedEditionCount.coerceAtLeast(1)
                         val currentEditionNumber = (indexStatus.indexedEditionCount + 1).coerceAtMost(safeTotalEditions)
+                        val actionLabel = when (indexStatus.phase) {
+                            IndexingPhase.EMBEDDED_TEXT -> "Extracting text from $dateLabel ($currentEditionNumber/$safeTotalEditions)"
+                            IndexingPhase.OCR_SCAN -> "Scanning $dateLabel with OCR ($currentEditionNumber/$safeTotalEditions)"
+                        }
                         Row(
                             modifier = Modifier.fillMaxWidth(),
                             horizontalArrangement = Arrangement.SpaceBetween,
                             verticalAlignment = Alignment.CenterVertically
                         ) {
                             Text(
-                                text = "Scanning & indexing $dateLabel ($currentEditionNumber/$safeTotalEditions)",
+                                text = actionLabel,
                                 fontFamily = PlusJakartaFontFamily,
                                 fontWeight = FontWeight.SemiBold,
                                 fontSize = 12.5.sp,
@@ -152,8 +159,31 @@ fun SearchResultsPanel(
                 }
             }
 
+            val hasIndexedText = indexStatus.embeddedPageCount > 0 || indexStatus.ocrPageCount > 0
+            val showInlinePendingOcrBanner = ocrModelState !is OcrModelState.Installed &&
+                indexStatus.pendingOcrPageCount > 0 &&
+                (hasIndexedText || results.isNotEmpty())
+            AnimatedVisibility(
+                visible = showInlinePendingOcrBanner,
+                enter = fadeIn(),
+                exit = fadeOut()
+            ) {
+                PendingOcrInlineBanner(
+                    pendingPages = indexStatus.pendingOcrPageCount,
+                    ocrModelState = ocrModelState,
+                    accentColor = accentColor,
+                    onDownloadOcrModel = onDownloadOcrModel
+                )
+            }
+
+            val needsFullScreenOcrPrompt = ocrModelState !is OcrModelState.Installed &&
+                results.isEmpty() &&
+                !indexStatus.isIndexing &&
+                !hasIndexedText &&
+                indexStatus.pendingOcrPageCount > 0
+
             when {
-                ocrModelState !is OcrModelState.Installed && results.isEmpty() -> {
+                needsFullScreenOcrPrompt -> {
                     OcrModelActionState(
                         ocrModelState = ocrModelState,
                         accentColor = accentColor,
@@ -165,7 +195,7 @@ fun SearchResultsPanel(
                     SearchEmptyState(
                         icon = Icons.Outlined.Download,
                         title = "No downloaded editions yet",
-                        subtitle = "Download one or more editions first to search headlines, stories, and names offline with OCR.",
+                        subtitle = "Download one or more editions first to search headlines, stories, and names offline.",
                         tint = accentColor
                     )
                 }
@@ -174,11 +204,11 @@ fun SearchResultsPanel(
                     val indexedCount = indexStatus.indexedEditionCount
                     val statusLine = when {
                         indexStatus.isIndexing ->
-                            "Scanning & indexing downloaded papers in the background — results will appear as pages finish."
+                            "Indexing downloaded papers in the background — results will appear as pages finish."
                         indexedCount == 1 ->
-                            "Ready to search 1 indexed edition. Mid-word line breaks, hyphens, and multi-column stories are joined automatically."
+                            "Ready to search 1 indexed edition. Embedded PDF text works immediately, with optional OCR fallback for scanned pages."
                         indexedCount > 1 ->
-                            "Ready to search $indexedCount indexed editions. Mid-word line breaks, hyphens, and multi-column stories are joined automatically."
+                            "Ready to search $indexedCount indexed editions. Embedded PDF text works immediately, with optional OCR fallback for scanned pages."
                         else ->
                             "Type a word, name, or phrase to search across all downloaded editions offline."
                     }
@@ -205,10 +235,15 @@ fun SearchResultsPanel(
                 }
 
                 results.isEmpty() -> {
-                    val subtitle = if (indexStatus.isIndexing) {
-                        "No matches in finished pages yet. More downloaded editions are still being scanned & indexed."
-                    } else {
-                        "Try a shorter word, name, or different spelling."
+                    val subtitle = when {
+                        indexStatus.isIndexing ->
+                            "No matches in finished pages yet. More downloaded editions are still being indexed."
+                        indexStatus.pendingOcrPageCount > 0 && ocrModelState !is OcrModelState.Installed ->
+                            "Try another spelling, or download optional OCR to search ${indexStatus.pendingOcrPageCount} scanned ${if (indexStatus.pendingOcrPageCount == 1) "page" else "pages"}."
+                        indexStatus.failedPageCount > 0 ->
+                            "Try a shorter word, name, or different spelling. ${indexStatus.failedPageCount} ${if (indexStatus.failedPageCount == 1) "page" else "pages"} failed to index."
+                        else ->
+                            "Try a shorter word, name, or different spelling."
                     }
                     SearchEmptyState(
                         icon = Icons.Outlined.SearchOff,
@@ -311,18 +346,39 @@ private fun SearchResultCard(
                     color = MaterialTheme.colorScheme.onSurface
                 )
 
-                Surface(
-                    color = MaterialTheme.colorScheme.primary,
-                    shape = RoundedCornerShape(12.dp)
+                Row(
+                    horizontalArrangement = Arrangement.spacedBy(6.dp),
+                    verticalAlignment = Alignment.CenterVertically
                 ) {
-                    Text(
-                        text = "Page ${item.pageNumber}",
-                        fontFamily = PlusJakartaFontFamily,
-                        fontWeight = FontWeight.SemiBold,
-                        fontSize = 11.5.sp,
-                        color = MaterialTheme.colorScheme.onPrimary,
-                        modifier = Modifier.padding(horizontal = 9.dp, vertical = 3.dp)
-                    )
+                    if (item.isApproximateMatch) {
+                        Surface(
+                            color = MaterialTheme.colorScheme.surfaceVariant,
+                            shape = RoundedCornerShape(10.dp),
+                            border = BorderStroke(1.dp, MaterialTheme.colorScheme.outline.copy(alpha = 0.5f))
+                        ) {
+                            Text(
+                                text = "Close match",
+                                fontFamily = PlusJakartaFontFamily,
+                                fontWeight = FontWeight.Medium,
+                                fontSize = 10.5.sp,
+                                color = MaterialTheme.colorScheme.onSurfaceVariant,
+                                modifier = Modifier.padding(horizontal = 7.dp, vertical = 2.dp)
+                            )
+                        }
+                    }
+                    Surface(
+                        color = MaterialTheme.colorScheme.primary,
+                        shape = RoundedCornerShape(12.dp)
+                    ) {
+                        Text(
+                            text = "Page ${item.pageNumber}",
+                            fontFamily = PlusJakartaFontFamily,
+                            fontWeight = FontWeight.SemiBold,
+                            fontSize = 11.5.sp,
+                            color = MaterialTheme.colorScheme.onPrimary,
+                            modifier = Modifier.padding(horizontal = 9.dp, vertical = 3.dp)
+                        )
+                    }
                 }
             }
 
@@ -346,12 +402,104 @@ private fun SearchResultCard(
                     modifier = Modifier.size(13.dp)
                 )
                 Spacer(modifier = Modifier.width(4.dp))
-                val matchLabel = if (item.matchCount == 1) "1 match" else "${item.matchCount} matches"
+                val matchLabel = when {
+                    item.isApproximateMatch && item.matchCount == 1 -> "1 close match"
+                    item.isApproximateMatch -> "${item.matchCount} close matches"
+                    item.matchCount == 1 -> "1 match"
+                    else -> "${item.matchCount} matches"
+                }
+                val sourceLabel = when (item.source) {
+                    PageIndexSource.EMBEDDED -> " · Text"
+                    PageIndexSource.OCR -> " · OCR"
+                    PageIndexSource.NEEDS_OCR -> " · Partial text"
+                    else -> ""
+                }
                 Text(
-                    text = "$matchLabel · Tap to open page ${item.pageNumber}",
+                    text = "$matchLabel$sourceLabel · Tap to open page ${item.pageNumber}",
                     fontFamily = PlusJakartaFontFamily,
                     fontSize = 11.sp,
                     color = MaterialTheme.colorScheme.onSurfaceVariant.copy(alpha = 0.78f)
+                )
+            }
+        }
+    }
+}
+
+@Composable
+private fun PendingOcrInlineBanner(
+    pendingPages: Int,
+    ocrModelState: OcrModelState,
+    accentColor: Color,
+    onDownloadOcrModel: () -> Unit
+) {
+    Surface(
+        color = MaterialTheme.colorScheme.surfaceVariant,
+        shape = RoundedCornerShape(12.dp),
+        border = BorderStroke(1.dp, MaterialTheme.colorScheme.outline.copy(alpha = 0.5f)),
+        modifier = Modifier
+            .fillMaxWidth()
+            .padding(horizontal = 16.dp, vertical = 6.dp)
+            .testTag("search_pending_ocr_banner")
+    ) {
+        Row(
+            modifier = Modifier
+                .fillMaxWidth()
+                .padding(start = 14.dp, end = 6.dp, top = 6.dp, bottom = 6.dp),
+            verticalAlignment = Alignment.CenterVertically,
+            horizontalArrangement = Arrangement.spacedBy(10.dp)
+        ) {
+            Icon(
+                imageVector = Icons.Outlined.Download,
+                contentDescription = null,
+                tint = accentColor,
+                modifier = Modifier.size(18.dp)
+            )
+            Column(modifier = Modifier.weight(1f)) {
+                val pageWord = if (pendingPages == 1) "page" else "pages"
+                val headline = when (ocrModelState) {
+                    is OcrModelState.Downloading -> {
+                        val pct = ocrModelState.progress?.let { " (${(it * 100).toInt()}%)" }.orEmpty()
+                        "Downloading OCR model…$pct"
+                    }
+                    is OcrModelState.Failed -> "OCR download failed"
+                    else -> "$pendingPages scanned $pageWord need optional OCR"
+                }
+                Text(
+                    text = headline,
+                    fontFamily = PlusJakartaFontFamily,
+                    fontWeight = FontWeight.SemiBold,
+                    fontSize = 12.sp,
+                    color = MaterialTheme.colorScheme.onSurface
+                )
+                Text(
+                    text = "Embedded PDF text is already searchable.",
+                    fontFamily = PlusJakartaFontFamily,
+                    fontSize = 11.sp,
+                    color = MaterialTheme.colorScheme.onSurfaceVariant
+                )
+            }
+            if (ocrModelState is OcrModelState.NotInstalled || ocrModelState is OcrModelState.Failed) {
+                TextButton(
+                    onClick = onDownloadOcrModel,
+                    modifier = Modifier
+                        .height(48.dp)
+                        .testTag("search_inline_download_ocr_btn")
+                ) {
+                    Text(
+                        text = if (ocrModelState is OcrModelState.Failed) "Retry" else "Download",
+                        fontFamily = PlusJakartaFontFamily,
+                        fontWeight = FontWeight.SemiBold,
+                        fontSize = 12.5.sp,
+                        color = accentColor
+                    )
+                }
+            } else if (ocrModelState is OcrModelState.Downloading) {
+                CircularProgressIndicator(
+                    color = accentColor,
+                    strokeWidth = 2.dp,
+                    modifier = Modifier
+                        .padding(end = 10.dp)
+                        .size(18.dp)
                 )
             }
         }

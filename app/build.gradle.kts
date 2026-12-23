@@ -95,6 +95,8 @@ dependencies {
   // On-demand Play Services ML Kit OCR module (keeps APK lightweight vs. bundled model)
   implementation(libs.play.services.mlkit.text.recognition)
   implementation(libs.play.services.base)
+  // Direct embedded PDF text & bounding-box extraction (hybrid search with OCR fallback)
+  implementation(libs.pdfbox.android)
   implementation(libs.okhttp)
   testImplementation(libs.androidx.compose.ui.test.junit4)
   testImplementation(libs.androidx.core)

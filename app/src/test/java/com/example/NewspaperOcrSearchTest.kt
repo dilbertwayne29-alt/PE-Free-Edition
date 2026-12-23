@@ -224,4 +224,60 @@ class NewspaperOcrSearchTest {
             db.close()
         }
     }
+
+    @Test
+    fun testCrossColumnHyphenJoinAndChainedWordHighlights() {
+        val col1 = block(
+            lines = listOf("The county com-"),
+            left = 40,
+            top = 100,
+            right = 260
+        )
+        val col2 = block(
+            lines = listOf("missioner voted Tuesday."),
+            left = 340,
+            top = 100,
+            right = 560
+        )
+        val crossColResult = NewspaperTextNormalizer.normalizePage(listOf(col1, col2), pageWidth = 1000)
+        assertTrue(crossColResult.displayText.contains("commissioner voted Tuesday"))
+        assertTrue(crossColResult.searchText.contains("commissioner"))
+
+        // Soft hyphen also joins cleanly across block boundary even when next fragment is capitalized
+        val softCol1 = block(lines = listOf("Near Blooms\u00AD"), left = 40, top = 100, right = 260)
+        val softCol2 = block(lines = listOf("Burg Park today."), left = 340, top = 100, right = 560)
+        val softResult = NewspaperTextNormalizer.normalizePage(listOf(softCol1, softCol2), pageWidth = 1000)
+        assertTrue(softResult.displayText.contains("BloomsBurg"))
+
+        // Chained 3-part hyphenated word boxes highlight all 3 fragments
+        val context = ApplicationProvider.getApplicationContext<Context>()
+        val db = OcrSearchDatabase(context)
+        try {
+            val dateKey = "20261221"
+            db.clearEditionIndex(dateKey)
+            db.upsertPageIndex(
+                dateKey = dateKey,
+                pdfSize = 200_000L,
+                totalPageCount = 1,
+                pageNumber = 1,
+                normalized = com.example.data.search.NormalizedPageText(
+                    displayText = "international bridge traffic",
+                    searchText = "international bridge traffic"
+                ),
+                wordBoxes = listOf(
+                    com.example.data.search.OcrWordBox("inter\u00AD", 0.10f, 0.10f, 0.18f, 0.12f),
+                    com.example.data.search.OcrWordBox("na-", 0.10f, 0.13f, 0.15f, 0.15f),
+                    com.example.data.search.OcrWordBox("tional", 0.10f, 0.16f, 0.20f, 0.18f),
+                    com.example.data.search.OcrWordBox("bridge", 0.22f, 0.16f, 0.30f, 0.18f)
+                )
+            )
+            val rects = db.getHighlightRects(dateKey, 1, "international")
+            assertEquals(3, rects.size)
+            assertEquals(0.10f, rects[0].top, 0.001f)
+            assertEquals(0.13f, rects[1].top, 0.001f)
+            assertEquals(0.16f, rects[2].top, 0.001f)
+        } finally {
+            db.close()
+        }
+    }
 }
