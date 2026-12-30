@@ -30,11 +30,9 @@ import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.width
 import androidx.compose.foundation.layout.wrapContentSize
-import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.filled.Close
-import androidx.compose.material.icons.filled.ZoomOutMap
 import androidx.compose.material3.CircularProgressIndicator
 import androidx.compose.material3.Icon
 import androidx.compose.material3.MaterialTheme
@@ -991,38 +989,6 @@ fun NewspaperReaderView(
                             imageVector = Icons.Default.Close,
                             contentDescription = "Clear search highlights",
                             modifier = Modifier.size(16.dp)
-                        )
-                    }
-                }
-            }
-
-            // Floating Reset Zoom Pill when zoomed in or pinched out
-            androidx.compose.animation.AnimatedVisibility(
-                visible = scale > 1.15f || scale < 0.96f,
-                enter = fadeIn(),
-                exit = fadeOut(),
-                modifier = Modifier
-                    .align(Alignment.BottomCenter)
-                    .padding(bottom = 16.dp)
-            ) {
-                Surface(
-                    onClick = {
-                        scale = 1f
-                        offset = Offset.Zero
-                    },
-                    color = MaterialTheme.colorScheme.primary,
-                    shape = CircleShape,
-                    shadowElevation = 4.dp,
-                    modifier = Modifier
-                        .size(48.dp)
-                        .testTag("reset_zoom_button")
-                ) {
-                    Box(contentAlignment = Alignment.Center) {
-                        Icon(
-                            imageVector = Icons.Default.ZoomOutMap,
-                            contentDescription = "Reset Zoom",
-                            tint = MaterialTheme.colorScheme.onPrimary,
-                            modifier = Modifier.size(20.dp)
                         )
                     }
                 }
